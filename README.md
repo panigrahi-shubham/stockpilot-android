@@ -1,6 +1,6 @@
 # StockPilot B2B — a realistic practice app for Appium & Mobilewright
 
-StockPilot is a **B2B wholesale marketplace app** for kirana stores, supermarkets and the suppliers who sell to them. In **buyer mode** retailers browse a distributor catalogue, compare products, ask sellers for the best price, buy on a Net-30 credit line, track deliveries and download GST invoices. In **seller mode** the same user lists products, answers leads, sends quotations and chats with buyers. It looks and behaves like a production app, but every screen was designed to exercise a mobile-automation skill — and every element has a stable `testID`.
+StockPilot is a **B2B wholesale marketplace app** for kirana stores, supermarkets and the suppliers who sell to them. In **buyer mode** retailers browse a distributor catalogue, compare products, ask sellers for the best price, buy on a Net-30 credit line, track deliveries and download GST invoices. In **seller mode** the same user lists products, answers leads, sends quotations and chats with buyers. It looks and behaves like a production app, but every screen was designed to exercise a mobile-automation skill — and interactive controls expose stable `testID` values.
 
 Built with **Expo SDK 58 / React Native 0.88 / Expo Router**, so the same code runs as a native Android and iOS app. **Version 2.5.0 (250).**
 
@@ -15,16 +15,16 @@ The Web portal includes a **Vortex QA** bookmark that opens https://vortex-qa.ve
 ![What's new in 2.5.0](docs/screenshots/whats-new.png)
 
 ```
-stockpilot/
-├── src/app/            38 screens (Expo Router — every file is a route / deep link)
+stockpilot-android/
+├── src/app/            Expo Router screens and navigation layouts
 ├── src/components/     shared UI (header, cards, sheets, dialogs, steppers…)
 ├── src/data/           mock backend, 124-product catalogue, users, orders, seller listings, leads, chats, live-API client
 ├── src/state/          app state, cart maths, error handling
 ├── docs/LOCATORS.md    every test ID (850+), by screen
 ├── docs/EXERCISES.md   122 graded exercises + bug-hunt answer key
-├── tests/mobilewright/ Mobilewright (Playwright-style) sample suite, Screen Object Model
-└── tests/appium-wdio/  Appium + WebdriverIO (TypeScript) sample suite, Page Object Model
-.github/workflows/ci.yml          runs the Mobilewright suite on an Android emulator
+├── tests/mobilewright/ Mobilewright suite, screen objects and device preflight checks
+├── .github/scripts/run-mobilewright.sh  installs the APK and runs a test shard
+└── .github/workflows/ci.yml             Release APK Tests workflow
 ```
 
 ## Continuous integration
@@ -38,15 +38,14 @@ worker per device and no automatic test retries. Manual dispatch lets you choose
 The prepare job resolves the APK once, records its SHA-256, and supplies that
 exact file to every shard. Supply `apk_url` or repository variable
 `MOBILEWRIGHT_APK_URL`; otherwise use `apk_artifact_id` or
-`MOBILEWRIGHT_APK_ARTIFACT_ID`. The default is the existing artifact `13338790340`,
-not whichever APK happens to be newest. Historical Actions artifacts expire, so
+`MOBILEWRIGHT_APK_ARTIFACT_ID`. The workflow falls back to artifact ID `13338790340`. Historical Actions artifacts expire, so
 use a stable HTTPS download for long-term runs. Optional `apk_sha256` /
 `MOBILEWRIGHT_APK_SHA256` rejects an unexpected binary. The APK needs x86_64 support.
 
-Each emulator checks release-mode packaging and app startup before running tests.
+Each emulator checks release-mode packaging, waits for Android to validate its network connection, and verifies app startup before running tests.
 Preflight can close one known Pixel Launcher startup ANR, retaining its screenshot
 and a warning. App ANRs and repeated startup failures still fail with evidence.
-Reports **mobilewright-android-report-1**, **-2**, and **-3** include HTML,
+Each shard uploads a report named `mobilewright-android-report-<shard>` with HTML,
 JUnit XML, failure attachments, package details, and device logs. Test failures
 fail CI. Open a downloaded HTML report with
 `npx mobilewright show-report ./mobilewright-report`.
@@ -56,15 +55,7 @@ installed local Mobilewright driver cannot send two simultaneous pointers; its
 report names that coverage gap. WebView tests use native accessibility and touch
 interactions against the release APK, without enabling app debugging.
 
-To run locally with a booted Android emulator/device:
-
-```bash
-cd tests/mobilewright
-npm ci
-npm run typecheck
-adb install -r /path/to/StockPilot-B2B.apk
-npm test -- --reporter list,html
-```
+For local setup and smoke-test commands, see [Run the Mobilewright suite](#7-run-the-mobilewright-suite).
 
 ---
 
@@ -81,20 +72,22 @@ preparing a new test binary separately when needed.
 
 ## 1b. Build it yourself
 
-You need **Node 22+** and either Android Studio (SDK + an emulator, JDK 17) or Xcode (macOS).
+Use **Node 24.3 or later in the 24.x series** to match the Node major used by CI and satisfy React Native’s engine requirement. A local Android build requires a JDK and Android SDK. Running the APK also requires a compatible emulator or device. For local iOS builds, use Xcode on macOS.
+
+From the repository root, install the locked app dependencies. The lockfile pairs React 19.3.0 with React DOM 19.3.1, so the app install needs npm’s legacy peer resolution.
 
 ```bash
-npm install
+npm ci --legacy-peer-deps
+npm run typecheck
+npm run lint
 ```
 
 ### Option A — Android APK on your machine (recommended for Appium/Mobilewright)
 ```bash
-npx expo prebuild -p android --clean
-cd android && ./gradlew assembleRelease          # Windows: gradlew.bat assembleRelease
-# APK → android/app/build/outputs/apk/release/app-release.apk
+npm run build:apk
 adb install -r android/app/build/outputs/apk/release/app-release.apk
 ```
-The release build is signed with the debug keystore, so it installs on any emulator. It has **no Metro dependency** — ideal for automation.
+The build script regenerates the Android project with `expo prebuild --clean` and runs Gradle’s `assembleRelease`. The release APK includes its JavaScript bundle and runs without Metro.
 
 ### Option B — run straight onto a device/emulator
 ```bash
@@ -126,9 +119,9 @@ Password for every account: **`Pilot@123`**. OTP: read it from the SMS banner th
 |---|---|
 | `buyer@stockpilot.in` | Happy path. Buyer, KYC verified, ₹5 L credit line |
 | `approver@stockpilot.in` | Manager. Sees **Approvals**; can approve/reject orders > ₹50,000 |
-| `slow@stockpilot.in` | Every API call takes 4–7 s extra — practise waits |
+| `slow@stockpilot.in` | Simulated API calls take 4–7 s extra — practise waits |
 | `glitch@stockpilot.in` | Has **4 planted bugs** — find them (answer key in EXERCISES.md) |
-| `newstore@stockpilot.in` | KYC pending — checkout blocked until 4 documents are uploaded |
+| `newstore@stockpilot.in` | KYC pending — upload all four documents and submit them for verification to unlock checkout |
 | `locked@stockpilot.in` | Always fails with “account locked” |
 
 Hidden shortcut: **long-press the StockPilot logo** on the login screen for 1.2 s → test-account picker.
@@ -213,7 +206,7 @@ URL-encode a URL you pass inside a deep link (`encodeURIComponent` in JS).
 adb shell am start -W -a android.intent.action.VIEW -d "stockpilot://product/SKU-10001" com.stockpilot.b2b
 xcrun simctl openurl booted "stockpilot://product/SKU-10001"
 ```
-Deep links need you to be logged in; otherwise you land on Login.
+Marketplace routes such as `/product/[sku]`, `/cart` and `/qa-lab` redirect signed-out users to Login. The embedded document route (for example, `stockpilot://webview?doc=feedback`) is public.
 
 ## 6. Locators in one minute
 
@@ -227,28 +220,35 @@ $('~login-email-input')       // iOS
 ```
 Full list: **[docs/LOCATORS.md](docs/LOCATORS.md)**. Practice plan: **[docs/EXERCISES.md](docs/EXERCISES.md)**.
 
-## 7. Run the sample suites
+## 7. Run the Mobilewright suite
+
+From the repository root, install the test package’s own dependencies. You can check the suite and list its four smoke cases before connecting a device.
 
 ```bash
-# Mobilewright
-cd tests/mobilewright && npm install
-npx mobilewright doctor
-npx mobilewright test              # Android emulator must be booted & app installed
-npx mobilewright show-report
-
-# Appium + WebdriverIO
-npm i -g appium && appium driver install uiautomator2      # (xcuitest for iOS)
-cd tests/appium-wdio && npm install
-APP=/path/to/StockPilot-B2B-v2.5.0.apk npm run android
+cd tests/mobilewright
+npm ci
+npm run typecheck
+npm test -- --list --grep '@smoke'
 ```
+
+For an Android run, boot an emulator or connect a device, then run the following from `tests/mobilewright`. The tests clear StockPilot’s app data to exercise the first-launch flows.
+
+```bash
+adb devices
+adb install -r /path/to/StockPilot-B2B.apk
+npx mobilewright install
+npm test -- --grep '@smoke' --reporter list
+```
+
+Run `npm test` for the full suite and `npm run report` to open the local HTML report. For device selection and diagnostics, see the [Mobilewright README](tests/mobilewright/README.md). For Appium practice, use the locator examples above and the [exercises](docs/EXERCISES.md) with your own test project.
 
 ## 8. Seed data you can rely on
 
-- Catalogue is generated from a fixed seed → **the same 124 products, SKUs, EANs and prices on every install**. `SKU-10001` is always “Annapurna Gold Sona Masoori Rice 25 kg”.
-- 13 seed orders across every status (Pending approval, Confirmed, Packed, Shipped, Out for delivery, Delivered, Cancelled, Rejected). Order IDs include the date, so they change daily — read them from the screen rather than hard-coding.
-- Coupons: `B2B10` (10%, min ₹5,000), `DIWALI25` (5%, min ₹25,000), `FIRSTORDER` (15%, first order only).
+- Catalogue is generated from a fixed seed → **the same 124 products, SKUs, EANs and prices on every install**. `SKU-10001` is “Annapurna Gold Sona Masoori Rice” (25 kg bag).
+- 13 seed orders across every status (Pending approval, Confirmed, Packed, Shipped, Out for delivery, Delivered, Cancelled, Rejected). Order IDs include the date the seed order was created — read them from the screen rather than hard-coding.
+- Coupons: `B2B10` (10%, min ₹5,000, capped at ₹2,500), `DIWALI25` (5%, min ₹25,000), `FIRSTORDER` (15%, min ₹2,000, capped at ₹2,500, first order only).
 - Seller data: listings `L-2001`…`L-2004` (active, active, inactive, draft); leads `LD-9031`, `LD-9030` (new), `LD-9027` (contacted), `LD-9021` (quoted), `LD-9012` (closed); conversations `C-rm`, `C-buyer-1`, `C-supplier-1`, `C-logistics`, plus archived `C-buyer-2`.
 - Valid test GSTINs (checksum OK): `36AAPFS1234K1ZX`, `36AABCR9876M1ZI`, `37AAKFN4321R1ZP`. Change the last character to make one invalid.
-- Business rules: min order ₹2,000 · free delivery ≥ ₹10,000 · approval needed > ₹50,000 · COD ≤ ₹50,000 · no Sunday deliveries · app-lock PIN `1234`.
+- Business rules: min order ₹2,000 · free delivery ≥ ₹10,000 · non-approvers need approval for totals > ₹50,000 · COD ≤ ₹50,000 · no Sunday deliveries · app-lock PIN `1234`.
 
 Everything except the 🌐 features runs against a local mock backend — no server to set up. The 🌐 features need internet on the device; they use free public services (Frankfurter, India Post, the-internet.herokuapp.com, saucedemo.com) that don’t need keys but can be slow or down — write your tests to cope.
