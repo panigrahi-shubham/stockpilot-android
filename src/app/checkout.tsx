@@ -1,22 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
-import { useRouter, usePreventRemove } from 'expo-router';
+import { useLocalSearchParams, useRouter, usePreventRemove } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Clipboard from 'expo-clipboard';
 import * as Notifications from 'expo-notifications';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useApp } from '@/state/AppContext';
+import { runtime, useApp } from '@/state/AppContext';
 import { useApiError } from '@/state/useApiError';
 import { COD_LIMIT, cartSummary } from '@/state/cart';
-import { api } from '@/data/api';
-import { Address, INDIAN_STATES, Order, PINCODES } from '@/data/seed';
+import { checkoutQuote } from '@/state/quotes';
+import { ApiError, api } from '@/data/api';
+import { Address, AppNotification, INDIAN_STATES, Order, PINCODES } from '@/data/seed';
 import { lookupPincodeOnline, PostOffice } from '@/data/online';
 import { addDays, fmtDay, inr, validators } from '@/utils/format';
 import { font, radius, useTheme } from '@/theme';
 import { AppHeader, Screen } from '@/components/chrome';
-import { Button, Card, Checkbox, Divider, RadioGroup, Row, TextField } from '@/components/ui';
+import { Button, Card, Checkbox, Divider, EmptyState, RadioGroup, Row, TextField } from '@/components/ui';
 import { LoadingOverlay, SelectField, useToast } from '@/components/overlays';
 import { DateField } from '@/components/DateField';
 
@@ -32,11 +33,14 @@ type Pay = 'credit' | 'upi' | 'neft' | 'cod';
 export default function Checkout() {
   const { c } = useTheme();
   const router = useRouter();
+  const { leadId, revision } = useLocalSearchParams<{ leadId?: string; revision?: string }>();
   const toast = useToast();
   const onError = useApiError();
   const insets = useSafeAreaInsets();
   const { state, actions } = useApp();
-  const sum = cartSummary(state);
+  const quoteCheckout = leadId !== undefined || revision !== undefined;
+  const quote = typeof leadId === 'string' && typeof revision === 'string' ? checkoutQuote(state, leadId, revision) : null;
+  const sum = cartSummary(state, quoteCheckout ? quote : undefined);
   const user = state.user!;
   const [step, setStep] = useState(0);
   const [addressId, setAddressId] = useState<string>(state.addresses.find((a) => a.isDefault)?.id ?? state.addresses[0]?.id);
@@ -53,11 +57,18 @@ export default function Checkout() {
   const [itemsOpen, setItemsOpen] = useState(false);
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [placing, setPlacing] = useState(false);
+  const [submittedQuoteOrderId, setSubmittedQuoteOrderId] = useState<string>();
+  const inFlight = useRef(false);
+  const handledQuoteOrder = useRef<string>(null);
   const [upiWait, setUpiWait] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
 
-  const disablePrevention = usePreventRemove(!placing && sum.lineCount > 0, ({ repeat }) => {
-    Alert.alert('Leave checkout?', 'Your cart is saved, but delivery and payment details you entered will be lost.', [
+  const placedQuoteOrder = submittedQuoteOrderId
+    ? state.orders.find((order) => order.id === submittedQuoteOrderId && order.quoteLeadId === leadId)
+    : undefined;
+  const quoteOrderRejected = !!submittedQuoteOrderId && !placedQuoteOrder;
+  const disablePrevention = usePreventRemove((!placing || quoteOrderRejected) && sum.lineCount > 0, ({ repeat }) => {
+    Alert.alert('Leave checkout?', `Your ${quoteCheckout ? 'quote' : 'cart'} is saved, but delivery and payment details you entered will be lost.`, [
       { text: 'Stay', style: 'cancel' },
       { text: 'Leave', style: 'destructive', onPress: repeat },
     ]);
@@ -66,6 +77,15 @@ export default function Checkout() {
   useEffect(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [step]);
+
+  useEffect(() => {
+    if (!placedQuoteOrder || handledQuoteOrder.current === placedQuoteOrder.id) return;
+    const { id, status } = placedQuoteOrder;
+    handledQuoteOrder.current = id;
+    scheduleOrderNotification(id, status === 'confirmed' && state.settings.notifOrders, () => actions.setOrderStatus(id, 'packed'));
+    disablePrevention();
+    router.replace({ pathname: '/order-success', params: { id } });
+  }, [actions, disablePrevention, placedQuoteOrder, router, state.settings.notifOrders]);
 
   const address = state.addresses.find((a) => a.id === addressId);
   const creditOk = user.creditLimit > 0 && sum.total <= sum.availableCredit;
@@ -93,9 +113,17 @@ export default function Checkout() {
   };
 
   const finalize = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPlacing(true);
+    setSubmittedQuoteOrderId(undefined);
     try {
+      if (quoteCheckout && (!leadId || !revision || !checkoutQuote(runtime.state, leadId, revision) || !sum.minOrderOk)) {
+        throw new ApiError('VALIDATION', 'This quote is no longer available. Open My quotes to check the latest offer.');
+      }
       const { id } = await api.placeOrder();
-      const now = new Date().toISOString();
+      const placedAt = new Date();
+      const now = placedAt.toISOString();
       const status: Order['status'] = sum.needsApproval ? 'pending_approval' : 'confirmed';
       const order: Order = {
         id,
@@ -115,16 +143,24 @@ export default function Checkout() {
         history: [{ status, at: now, note: status === 'pending_approval' ? 'Sent to manager for approval' : undefined }],
         placedBy: user.name,
       };
+      const notification: AppNotification = { id: `N-${placedAt.getTime()}`, kind: 'order', title: status === 'pending_approval' ? 'Order sent for approval' : 'Order confirmed', body: `${id} · ${inr(sum.total)}`, at: now, read: false, link: `/order/${id}` };
+      if (quoteCheckout && leadId && revision) {
+        actions.addQuotedOrder(leadId, revision, order, notification, placedAt.getTime());
+        setSubmittedQuoteOrderId(id);
+        return;
+      }
       actions.addOrder(order);
       if (pay === 'credit') actions.updateUser({ creditUsed: user.creditUsed + sum.total });
       actions.clearCart();
-      actions.addNotification({ id: `N-${Date.now()}`, kind: 'order', title: status === 'pending_approval' ? 'Order sent for approval' : 'Order confirmed', body: `${id} · ${inr(sum.total)}`, at: now, read: false, link: `/order/${id}` });
+      actions.addNotification(notification);
       scheduleOrderNotification(id, status === 'confirmed' && state.settings.notifOrders, () => actions.setOrderStatus(id, 'packed'));
       disablePrevention();
       router.replace({ pathname: '/order-success', params: { id } });
     } catch (e) {
       setPlacing(false);
       onError(e);
+    } finally {
+      inFlight.current = false;
     }
   };
 
@@ -134,9 +170,17 @@ export default function Checkout() {
       setUpiWait(true);
       return;
     }
-    setPlacing(true);
     finalize();
   };
+
+  if (quoteCheckout && !placedQuoteOrder && (!quote || !sum.minOrderOk || quoteOrderRejected)) {
+    return (
+      <Screen testID="checkout-screen">
+        <AppHeader testID="checkout-header" title="Quote checkout" showCart={false} />
+        <EmptyState testID="checkout-quote-unavailable" icon="pricetags-outline" title="Quote unavailable" subtitle="Open My quotes to review the current offer and check whether it can be ordered." action="My quotes" onAction={() => router.replace('/quotes')} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen testID="checkout-screen">
@@ -157,6 +201,12 @@ export default function Checkout() {
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView ref={scrollRef} testID="checkout-scroll" keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 130 }}>
+          {quote ? (
+            <Card testID="checkout-quote">
+              <Text style={[font.bodyStrong, { color: c.text }]}>{sum.lines[0]?.product.name}</Text>
+              <Row label="Quoted price" value={`${quote.quantity} × ${inr(quote.unitPrice)}`} testID="checkout-quote-price" />
+            </Card>
+          ) : null}
           {step === 0 ? (
             <>
               <Text style={[font.h3, { color: c.text }]}>Deliver to</Text>
@@ -367,7 +417,6 @@ export default function Checkout() {
         }}
         onPaid={() => {
           setUpiWait(false);
-          setPlacing(true);
           finalize();
         }}
       />

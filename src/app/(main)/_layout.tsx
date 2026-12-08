@@ -59,7 +59,7 @@ function DrawerContent({ navigation }: DrawerContentComponentProps) {
           { id: 'seller-products', label: 'My products', icon: 'cube-outline', href: '/seller/products' },
           { id: 'seller-leads', label: 'Leads', icon: 'people-outline', href: '/seller/leads', badge: newLeads },
         ]
-      : []),
+      : [{ id: 'quotes', label: 'My quotes', icon: 'pricetags-outline', href: '/quotes' }]),
     { id: 'market', label: 'Live market rates', icon: 'trending-up', href: '/market' },
     { id: 'browser', label: 'Web portal', icon: 'globe-outline', href: '/browser' },
     { id: 'reports', label: 'Purchase reports', icon: 'bar-chart-outline', href: '/reports' },

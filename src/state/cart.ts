@@ -1,6 +1,7 @@
 import { COUPONS } from '@/data/seed';
 import { PRODUCT_BY_SKU, Product, Variant, unitPriceFor } from '@/data/catalog';
 import type { AppState, CartItem } from './AppContext';
+import type { QuoteTerms } from './quotes';
 
 export const MIN_ORDER_VALUE = 2000;
 export const FREE_DELIVERY_ABOVE = 10000;
@@ -31,13 +32,14 @@ export function couponCheck(code: string, subtotal: number, state: AppState): { 
   return { ok: true, pct, cap: code.toUpperCase() === 'DIWALI25' ? null : 2500 };
 }
 
-export function cartSummary(state: AppState) {
-  const lines: CartLine[] = state.cart
+export function cartSummary(state: AppState, quote?: QuoteTerms | null) {
+  const items = quote === undefined ? state.cart : quote ? [{ sku: quote.sku, variantId: 'single', qty: quote.quantity }] : [];
+  const lines: CartLine[] = items
     .map((c) => {
       const product = PRODUCT_BY_SKU[c.sku];
       if (!product) return null;
       const variant = product.variants.find((v) => v.id === c.variantId) ?? product.variants[0];
-      const unitPrice = unitPriceFor(product, variant.id, c.qty);
+      const unitPrice = quote?.unitPrice ?? unitPriceFor(product, variant.id, c.qty);
       return {
         ...c,
         product,
@@ -53,7 +55,7 @@ export function cartSummary(state: AppState) {
   const mrpTotal = round(lines.reduce((s, l) => s + l.mrpTotal, 0));
   let couponDiscount = 0;
   let couponError: string | null = null;
-  if (state.coupon) {
+  if (quote === undefined && state.coupon) {
     const chk = couponCheck(state.coupon, subtotal, state);
     if (chk.ok) {
       couponDiscount = subtotal * (chk.pct / 100);

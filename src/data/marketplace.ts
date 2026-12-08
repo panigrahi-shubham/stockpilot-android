@@ -46,6 +46,11 @@ export interface Lead {
   status: LeadStatus;
   createdAt: string;
   quotePrice?: number;
+  buyerId?: string;
+  sku?: string;
+  quoteRevision?: number;
+  quoteExpiresAt?: number;
+  orderId?: string;
   whatsapp: boolean;
   conversationId?: string;
   source: 'marketplace' | 'enquiry-form';

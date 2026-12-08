@@ -21,7 +21,7 @@ export default function LeadDetail() {
   const [quote, setQuote] = useState('');
   const [quoteErr, setQuoteErr] = useState<string | null>(null);
 
-  if (!lead)
+  if (!lead || (lead.buyerId && state.mode !== 'seller'))
     return (
       <Screen testID="lead-detail-screen">
         <AppHeader testID="lead-detail-header" title="Lead" showCart={false} />
@@ -41,8 +41,8 @@ export default function LeadDetail() {
 
   const sendQuote = () => {
     const p = Number(quote);
-    if (!p || p <= 0) return setQuoteErr('Enter a price per unit');
-    actions.setLead(lead.id, { status: 'quoted', quotePrice: p });
+    if (!Number.isSafeInteger(p * lead.quantity * 100) || p <= 0) return setQuoteErr('Enter a valid price per unit');
+    actions.sendLeadQuote(lead.id, p);
     setQuoteOpen(false);
     toast.show(`Quotation of ${inr(p, { decimals: false })}/${lead.unit} sent to ${lead.buyerName}`, 'success');
   };
@@ -94,19 +94,30 @@ export default function LeadDetail() {
               Your quote: {inr(lead.quotePrice, { decimals: false })} per {lead.unit}
             </Text>
           ) : null}
+          {lead.orderId ? <Row label="Order placed" value={lead.orderId} testID="lead-detail-order" /> : null}
+          {!lead.orderId && lead.status === 'quoted' && lead.buyerId && lead.quoteExpiresAt ? (
+            <Row label="Valid until" value={fmtDateTime(lead.quoteExpiresAt)} testID="lead-detail-quote-expiry" />
+          ) : null}
         </Card>
 
-        <Text style={[font.h3, { color: c.text }]}>Lead status</Text>
-        <RadioGroup
-          testID="lead-status-select"
-          value={lead.status}
-          onChange={changeStatus}
-          options={(['new', 'contacted', 'quoted', 'closed'] as LeadStatus[]).map((s) => ({
-            value: s,
-            label: LEAD_STATUS_META[s].label,
-            description: { new: 'Not contacted yet', contacted: 'You have called or messaged', quoted: 'Price shared with buyer', closed: 'Won or lost — no further action' }[s],
-          }))}
-        />
+        {!lead.orderId ? (
+          <>
+            <Text style={[font.h3, { color: c.text }]}>Lead status</Text>
+            <RadioGroup
+              testID="lead-status-select"
+              value={lead.status}
+              onChange={changeStatus}
+              options={(['new', 'contacted', 'quoted', 'closed'] as LeadStatus[]).map((s) => ({
+                value: s,
+                label: LEAD_STATUS_META[s].label,
+                description: { new: 'Not contacted yet', contacted: 'You have called or messaged', quoted: 'Price shared with buyer', closed: 'Won or lost — no further action' }[s],
+              }))}
+            />
+            {lead.buyerId && lead.status === 'quoted' ? (
+              <Button testID="lead-revise-quote-button" title="Revise quotation" variant="outline" onPress={() => changeStatus('quoted')} />
+            ) : null}
+          </>
+        ) : null}
 
         <View style={{ gap: 10 }}>
           <Button testID="lead-reply-chat-button" title="Reply in chat" icon="chatbubbles-outline" onPress={replyInChat} />

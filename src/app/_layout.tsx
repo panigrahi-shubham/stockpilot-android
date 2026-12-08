@@ -98,6 +98,7 @@ function Root() {
             <Stack.Screen name="promo/[code]" />
             <Stack.Screen name="messages" />
             <Stack.Screen name="compare" />
+            <Stack.Screen name="quotes" />
             <Stack.Screen name="market" />
             <Stack.Screen name="browser" options={{ presentation: 'modal' }} />
             <Stack.Screen name="seller/index" />

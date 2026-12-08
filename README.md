@@ -179,6 +179,7 @@ Unlock by tapping the version text on **Account** 7 times (like Android develope
 | Compare up to 3 products, “best value” highlights | Catalog long-press / Product → Compare | tables, cross-element assertions |
 | Rating breakdown bars, review list with sort, write-a-review form | Product | star taps, sorting, validation |
 | “Get best price” enquiry → becomes a lead in Seller Hub | Product | two-sided flows |
+| Buyer reviews and orders a seller quote at its quoted quantity and unit price | Drawer → My quotes | track pricing across checkout, order details, and the GST invoice |
 | 🌐 **Live exchange rates** + 30-day bar chart + converter (Frankfurter API) | Drawer → Live market rates | real network waits, ranges instead of exact values, pull-to-refresh, error/retry |
 | 🌐 **India Post pincode lookup** with post-office picker, offline fallback | Checkout address / Product pincode | live API, fallbacks |
 | 🌐 GSTIN **checksum** validation + open the GST portal | Business profile | algorithmic validation |

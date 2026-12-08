@@ -183,7 +183,7 @@ export function EnquirySheet({ product, visible, onClose }: { product: Product; 
   const submit = async () => {
     const er: Record<string, string> = {};
     const q = Number(qty);
-    if (!q || q < product.moq) er.qty = `Minimum enquiry quantity is ${product.moq}`;
+    if (!Number.isSafeInteger(q) || q < product.moq) er.qty = `Minimum enquiry quantity is ${product.moq}`;
     if (req.trim().length < 20) er.req = 'Tell the seller a little more (min 20 characters)';
     if (city.trim().length < 3) er.city = 'Enter the delivery city';
     setE(er);
@@ -191,10 +191,12 @@ export function EnquirySheet({ product, visible, onClose }: { product: Product; 
     setBusy(true);
     try {
       await api.generic(true);
-      const id = `LD-${Math.floor(9100 + Math.random() * 800)}`;
+      const id = `LD-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
       actions.addLead({
         id,
         buyerName: user.name,
+        buyerId: user.id,
+        sku: product.sku,
         company: user.business,
         phone: user.phone,
         city: city.trim(),

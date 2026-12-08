@@ -185,6 +185,7 @@ export interface Order {
   slot: string;
   address: Address;
   poNumber?: string;
+  quoteLeadId?: string;
   trackingId?: string;
   history: { status: OrderStatus; at: string; note?: string }[];
   placedBy: string;

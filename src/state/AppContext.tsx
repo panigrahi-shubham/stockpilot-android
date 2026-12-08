@@ -23,6 +23,7 @@ import {
   seedLeads,
   seedSellerProducts,
 } from '@/data/marketplace';
+import { QUOTE_VALIDITY_MS, recordQuoteOrder } from './quotes';
 
 export interface CartItem {
   sku: string;
@@ -236,6 +237,8 @@ function makeActions(update: (fn: Updater) => void) {
       update((s) => (s.quickList.some((q) => q.sku === sku) ? s : { ...s, quickList: [...s.quickList, { sku, qty }] })),
 
     addOrder: (o: Order) => update((s) => ({ ...s, orders: [o, ...s.orders], placedOrders: s.placedOrders + 1 })),
+    addQuotedOrder: (leadId: string, revision: string, order: Order, notification: AppNotification, now: number) =>
+      update((s) => recordQuoteOrder(s, leadId, revision, order, notification, now)),
     setOrderStatus: (id: string, status: OrderStatus, note?: string) =>
       update((s) => ({
         ...s,
@@ -309,7 +312,20 @@ function makeActions(update: (fn: Updater) => void) {
     deleteListing: (id: string) => update((s) => ({ ...s, sellerProducts: s.sellerProducts.filter((x) => x.id !== id) })),
     addLead: (l: Lead) => update((s) => ({ ...s, leads: [l, ...s.leads] })),
     setLead: (id: string, p: Partial<Lead>) => update((s) => ({ ...s, leads: s.leads.map((l) => (l.id === id ? { ...l, ...p } : l)) })),
-    setLeadStatus: (id: string, status: LeadStatus) => update((s) => ({ ...s, leads: s.leads.map((l) => (l.id === id ? { ...l, status } : l)) })),
+    setLeadStatus: (id: string, status: LeadStatus) => update((s) => ({ ...s, leads: s.leads.map((l) => (l.id === id && !l.orderId ? { ...l, status } : l)) })),
+    sendLeadQuote: (id: string, quotePrice: number, now = Date.now()) => update((s) => ({
+      ...s,
+      leads: s.leads.map((lead) => {
+        if (lead.id !== id || lead.orderId) return lead;
+        return {
+          ...lead,
+          status: 'quoted',
+          quotePrice,
+          quoteRevision: (lead.quoteRevision ?? 0) + 1,
+          quoteExpiresAt: now + QUOTE_VALIDITY_MS,
+        };
+      }),
+    })),
 
     // ---------- compare & reviews
     toggleCompare: (sku: string) =>
