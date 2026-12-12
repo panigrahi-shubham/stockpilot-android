@@ -23,13 +23,18 @@ stockpilot-android/
 ├── docs/LOCATORS.md    every test ID (850+), by screen
 ├── docs/EXERCISES.md   122 graded exercises + bug-hunt answer key
 ├── tests/mobilewright/ Mobilewright suite, screen objects and device preflight checks
+├── tests/appium/       Appium + WebdriverIO suite with the same screens and cases
 ├── .github/scripts/run-mobilewright.sh  installs the APK and runs a test shard
+├── .github/scripts/run-appium.sh        installs the APK and runs the Appium suite
 └── .github/workflows/ci.yml             Release APK Tests workflow
 ```
 
 ## Continuous integration
 
 The **Release APK Tests** workflow tests an existing, non-debuggable APK.
+A quick **Lint, typecheck** job runs first (app lint and typecheck, plus the
+Appium suite's typecheck); the emulator jobs start only when it passes.
+The same APK is then tested by two suites in parallel: Mobilewright and Appium.
 Pull requests run four `@smoke` cases on one emulator. Pushes to `main` run the
 full regression suite across three independent Android 35 emulators, with one
 worker per device and no automatic test retries. Manual dispatch lets you choose
@@ -216,7 +221,7 @@ Marketplace routes such as `/product/[sku]`, `/cart` and `/qa-lab` redirect sign
 await screen.getByTestId('login-email-input').fill('buyer@stockpilot.in');
 
 // Appium + WebdriverIO
-$('id=login-email-input')     // Android (with appium:disableIdLocatorAutocompletion: true)
+$('id=login-email-input')     // Android (with the disableIdLocatorAutocompletion setting)
 $('~login-email-input')       // iOS
 ```
 Full list: **[docs/LOCATORS.md](docs/LOCATORS.md)**. Practice plan: **[docs/EXERCISES.md](docs/EXERCISES.md)**.
@@ -241,7 +246,21 @@ npx mobilewright install
 npm test -- --grep '@smoke' --reporter list
 ```
 
-Run `npm test` for the full suite and `npm run report` to open the local HTML report. For device selection and diagnostics, see the [Mobilewright README](tests/mobilewright/README.md). For Appium practice, use the locator examples above and the [exercises](docs/EXERCISES.md) with your own test project.
+Run `npm test` for the full suite and `npm run report` to open the local HTML report. For device selection and diagnostics, see the [Mobilewright README](tests/mobilewright/README.md). 
+## 7b. Run the Appium suite
+
+`tests/appium` runs the same login, catalog and cart cases with **Appium 4 + WebdriverIO**. Appium and the UiAutomator2 driver are installed by `npm ci`, and WebdriverIO starts Appium for you.
+
+```bash
+cd tests/appium
+npm ci
+npm run typecheck
+adb install -r /path/to/StockPilot-B2B.apk
+npm run test:smoke        # @smoke cases only
+npm test                  # all cases
+```
+
+See the [Appium README](tests/appium/README.md) for device selection and how the two suites compare.
 
 ## 8. Seed data you can rely on
 
