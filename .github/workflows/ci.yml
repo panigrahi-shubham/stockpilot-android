@@ -7,7 +7,7 @@ name: Release APK Tests
   workflow_dispatch:
     inputs:
       apk_url:
-        description: HTTPS URL of an existing StockPilot APK (optional)
+        description: Test the APK at this HTTPS URL instead of building (optional)
         required: false
         type: string
       suite:
@@ -18,7 +18,7 @@ name: Release APK Tests
           - smoke
         default: regression
       apk_artifact_id:
-        description: Existing APK artifact ID (optional)
+        description: Test this existing APK artifact ID instead of building (optional)
         required: false
         type: string
       apk_sha256:
@@ -61,18 +61,50 @@ jobs:
           npm ci --no-audit --no-fund
           npm run typecheck
   prepare:
-    name: Resolve release APK
+    name: Build release APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 60
     outputs:
       sha256: ${{ steps.apk.outputs.sha256 }}
+    env:
+      # Optional: test a supplied APK instead of building one from this commit.
+      APK_URL: ${{ inputs.apk_url || vars.MOBILEWRIGHT_APK_URL }}
+      APK_ARTIFACT_ID: ${{ inputs.apk_artifact_id || vars.MOBILEWRIGHT_APK_ARTIFACT_ID }}
+      APK_SHA256: ${{ inputs.apk_sha256 || vars.MOBILEWRIGHT_APK_SHA256 }}
     steps:
-      - name: Download existing APK
+      - name: Check out code
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install app dependencies
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
+      - name: Generate the native Android project
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        run: npx expo prebuild -p android --clean --no-install
+      - name: Build the release APK (x86_64 emulators + arm64 phones)
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        working-directory: android
+        run: |
+          set -euo pipefail
+          # JDK 17 comes preinstalled on GitHub's Ubuntu runners.
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64,arm64-v8a
+          version=$(node -p "require('../app.json').expo.version")
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/StockPilot-B2B-v${version}.apk"
+          echo "APP_PATH=$RUNNER_TEMP/StockPilot-B2B-v${version}.apk" >> "$GITHUB_ENV"
+          echo "APK source: built from commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Download the supplied APK
+        if: env.APK_URL != '' || env.APK_ARTIFACT_ID != ''
         env:
-          APK_URL: ${{ inputs.apk_url || vars.MOBILEWRIGHT_APK_URL }}
           GH_TOKEN: ${{ github.token }}
-          APK_ARTIFACT_ID: ${{ inputs.apk_artifact_id || vars.MOBILEWRIGHT_APK_ARTIFACT_ID || '13338790340' }}
-          APK_SHA256: ${{ inputs.apk_sha256 || vars.MOBILEWRIGHT_APK_SHA256 }}
         run: |
           set -euo pipefail
           if [ -n "$APK_URL" ]; then
@@ -81,12 +113,7 @@ jobs:
             app_path="$RUNNER_TEMP/StockPilot-B2B.apk"
             echo 'APK source: configured HTTPS download' >> "$GITHUB_STEP_SUMMARY"
           else
-            artifact_id="$APK_ARTIFACT_ID"
-            if [ -z "$artifact_id" ]; then
-              echo '::error::No existing APK is available. Set the MOBILEWRIGHT_APK_URL repository variable or provide apk_url when running this workflow.'
-              exit 1
-            fi
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/stockpilot-apk.zip"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$APK_ARTIFACT_ID/zip" > "$RUNNER_TEMP/stockpilot-apk.zip"
             mkdir -p "$RUNNER_TEMP/stockpilot-apk"
             unzip -q "$RUNNER_TEMP/stockpilot-apk.zip" -d "$RUNNER_TEMP/stockpilot-apk"
             mapfile -t apks < <(find "$RUNNER_TEMP/stockpilot-apk" -type f -name '*.apk')
@@ -95,25 +122,28 @@ jobs:
               exit 1
             fi
             app_path="${apks[0]}"
-            echo "APK source: existing artifact $artifact_id" >> "$GITHUB_STEP_SUMMARY"
+            echo "APK source: existing artifact $APK_ARTIFACT_ID" >> "$GITHUB_STEP_SUMMARY"
           fi
-          unzip -t "$app_path" > /dev/null
-          actual_sha=$(sha256sum "$app_path" | cut -d ' ' -f 1)
+          echo "APP_PATH=$app_path" >> "$GITHUB_ENV"
+      - name: Verify the APK and record its SHA-256
+        id: apk
+        run: |
+          set -euo pipefail
+          unzip -t "$APP_PATH" > /dev/null
+          actual_sha=$(sha256sum "$APP_PATH" | cut -d ' ' -f 1)
           if [ -n "$APK_SHA256" ] && [ "$actual_sha" != "${APK_SHA256,,}" ]; then
-            echo '::error::The downloaded APK does not match the expected SHA-256.'
+            echo '::error::The APK does not match the expected SHA-256.'
             exit 1
           fi
-          echo "path=$app_path" >> "$GITHUB_OUTPUT"
+          echo "path=$APP_PATH" >> "$GITHUB_OUTPUT"
           echo "sha256=$actual_sha" >> "$GITHUB_OUTPUT"
-          sha256sum "$app_path" >> "$GITHUB_STEP_SUMMARY"
-
-        id: apk
-      - name: Share the same APK with every test shard
+          sha256sum "$APP_PATH" >> "$GITHUB_STEP_SUMMARY"
+      - name: Share the same APK with every test job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release-apk-under-test
           path: ${{ steps.apk.outputs.path }}
-          retention-days: 1
+          retention-days: 14
           if-no-files-found: error
   android:
     name: Release APK tests (${{ matrix.shard }})
