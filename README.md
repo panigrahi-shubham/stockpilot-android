@@ -42,6 +42,15 @@ full regression suite across three independent Android 35 emulators, with one
 worker per device and no automatic test retries. Manual dispatch lets you choose
 `smoke` or `regression`.
 
+The build job first fingerprints the app: a hash of every committed file that
+goes into the APK (`src/`, `assets/`, config and the lockfile), leaving out tests,
+docs and CI config. When an earlier run of this repository already built an APK
+with the same fingerprint, the job reuses it and skips the 15-minute build, so
+test-only changes, reruns and manual regression runs start testing within a minute.
+APKs are kept under their fingerprint for 30 days. Bump `APK_RECIPE` in the
+workflow when the build command changes. (Expo's own `@expo/fingerprint` hashes
+only native inputs; this APK also bundles the JavaScript, so `src/` must count.)
+
 The build job records the APK's SHA-256 and supplies that exact file to every
 test job. It is also kept for 14 days as the **release-apk-under-test** artifact,
 so you can download the APK a run tested. To test a different APK instead of

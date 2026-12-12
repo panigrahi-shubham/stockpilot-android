@@ -61,7 +61,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run typecheck
   prepare:
-    name: Build release APK
+    name: Build or reuse release APK
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -71,26 +71,67 @@ jobs:
       APK_URL: ${{ inputs.apk_url || vars.MOBILEWRIGHT_APK_URL }}
       APK_ARTIFACT_ID: ${{ inputs.apk_artifact_id || vars.MOBILEWRIGHT_APK_ARTIFACT_ID }}
       APK_SHA256: ${{ inputs.apk_sha256 || vars.MOBILEWRIGHT_APK_SHA256 }}
+      # Bump when the build command below changes, so older APKs are not reused.
+      APK_RECIPE: v1
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out code
         if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Set up Node.js
+      - name: Fingerprint the app inputs
+        id: fingerprint
         if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        run: |
+          set -euo pipefail
+          # Every committed file that goes into the APK: app code (bundled into the APK),
+          # assets, config and the lockfile. Tests, docs and CI config are left out, so
+          # changing only those reuses the APK built for the same app inputs.
+          hash=$( { echo "$APK_RECIPE"; git ls-files -s -- . ':!tests' ':!docs' ':!.github' ':!*.md' ':!LICENSE'; } \
+            | sha256sum | cut -c1-16)
+          echo "name=stockpilot-apk-$hash" >> "$GITHUB_OUTPUT"
+          echo "App fingerprint: \`$hash\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Reuse an APK already built from the same app inputs
+        id: reuse
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        env:
+          APK_NAME: ${{ steps.fingerprint.outputs.name }}
+        run: |
+          set -euo pipefail
+          # Only trust APKs built by this repository's own branches, never by a fork's pull request.
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$APK_NAME&per_page=20" --jq \
+            '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)][0].id // empty')
+          if [ -z "$id" ]; then
+            echo 'No APK built from these app inputs yet: building one.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'hit=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/reused-apk.zip"
+          mkdir -p "$RUNNER_TEMP/reused-apk"
+          unzip -q "$RUNNER_TEMP/reused-apk.zip" -d "$RUNNER_TEMP/reused-apk"
+          mapfile -t apks < <(find "$RUNNER_TEMP/reused-apk" -type f -name '*.apk')
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo '::error::The reused APK artifact must contain exactly one APK.'
+            exit 1
+          fi
+          echo "APP_PATH=${apks[0]}" >> "$GITHUB_ENV"
+          echo 'hit=true' >> "$GITHUB_OUTPUT"
+          echo "APK source: reused artifact $id ($APK_NAME), no build needed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Set up Node.js
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == '' && steps.reuse.outputs.hit != 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24'
           cache: npm
       - name: Install app dependencies
-        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == '' && steps.reuse.outputs.hit != 'true'
         run: npm ci --legacy-peer-deps --no-audit --no-fund
       - name: Generate the native Android project
-        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == '' && steps.reuse.outputs.hit != 'true'
         run: npx expo prebuild -p android --clean --no-install
       - name: Build the release APK (x86_64 emulators + arm64 phones)
-        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == '' && steps.reuse.outputs.hit != 'true'
         working-directory: android
         run: |
           set -euo pipefail
@@ -101,10 +142,16 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/StockPilot-B2B-v${version}.apk"
           echo "APP_PATH=$RUNNER_TEMP/StockPilot-B2B-v${version}.apk" >> "$GITHUB_ENV"
           echo "APK source: built from commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the APK for runs with the same app inputs
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == '' && steps.reuse.outputs.hit != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.fingerprint.outputs.name }}
+          path: ${{ env.APP_PATH }}
+          retention-days: 30
+          if-no-files-found: error
       - name: Download the supplied APK
         if: env.APK_URL != '' || env.APK_ARTIFACT_ID != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ -n "$APK_URL" ]; then
