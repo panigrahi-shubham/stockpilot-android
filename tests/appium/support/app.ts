@@ -103,6 +103,16 @@ export async function scrollAboveFooter(el: ChainablePromiseElement, containerId
   throw new Error(`${String(await el.selector)} could not be brought above the fixed footer.`);
 }
 
+/**
+ * The text typed into an Android text field. When the field is empty, UiAutomator2
+ * reports its placeholder (hint) as the text, so treat the placeholder as empty.
+ */
+export async function fieldValue(el: ChainablePromiseElement): Promise<string> {
+  const text = await el.getText();
+  const hint = await el.getAttribute('hint').catch(() => null);
+  return hint && text === hint ? '' : text;
+}
+
 /** Parse "₹1,23,456.78" → 123456.78 */
 export function rupees(text: string): number {
   return Number(text.replace(/[^\d.]/g, ''));

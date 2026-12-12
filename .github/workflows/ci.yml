@@ -258,6 +258,15 @@ jobs:
           working-directory: tests/mobilewright
           script: bash ../../.github/scripts/run-mobilewright.sh
           heap-size: 256M
+      - name: Print failure snapshots to the log
+        if: ${{ failure() }}
+        run: |
+          # The screen's view tree at each failure, readable without downloading the report.
+          find test-results -name error-context.md -print0 2>/dev/null | while IFS= read -r -d '' f; do
+            echo "::group::$f"
+            cat "$f"
+            echo '::endgroup::'
+          done
       - name: Upload Mobilewright report and device logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -1,6 +1,6 @@
 import CatalogScreen from '../screens/CatalogScreen.js';
 import HomeScreen from '../screens/HomeScreen.js';
-import { byId, dismissKeyboard } from '../support/app.js';
+import { byId, dismissKeyboard, fieldValue } from '../support/app.js';
 import { loginFresh } from '../support/flows.js';
 
 describe('Catalog', () => {
@@ -23,7 +23,11 @@ describe('Catalog', () => {
     await CatalogScreen.empty.waitForDisplayed({ timeout: 15_000 });
     await dismissKeyboard();
     await CatalogScreen.emptyAction.click();
-    await expect(CatalogScreen.search).toHaveText('');
+    // toHaveText('') would fail: an empty Android field reports its placeholder as its text.
+    await browser.waitUntil(async () => (await fieldValue(CatalogScreen.search)) === '', {
+      timeout: 10_000,
+      timeoutMsg: 'The search field was not cleared',
+    });
     await CatalogScreen.waitForResults();
     await browser.waitUntil(async () => (await CatalogScreen.count()) > 50, {
       timeout: 15_000,

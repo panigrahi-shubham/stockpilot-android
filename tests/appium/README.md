@@ -45,6 +45,8 @@ tests/                01-login, 02-catalog, 03-cart-checkout
   clear of the fixed header and footer.
 - **Text fields.** Use `toHaveText()` for an Android text field's value;
   `toHaveValue()` reads a web property and does not apply in a native context.
+  An **empty** field reports its placeholder as its text, so check for an empty
+  field with `fieldValue()`, which treats the placeholder as empty.
 - **Gestures** use W3C pointer actions (`swipeWithin()`) and WebdriverIO's
   `longPress()` and `swipe()`.
 - **No retries.** A flaky test gets fixed, not retried.
