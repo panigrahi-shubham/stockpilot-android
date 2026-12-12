@@ -6,6 +6,7 @@ class CartScreen {
   get couponApply() { return byId('cart-coupon-apply-button'); }
   get couponError() { return byId('cart-coupon-input-error'); }
   get couponStatus() { return byId('cart-coupon-status'); }
+  /** Lives in the fixed footer bar, so it is always on screen: no scrolling needed. */
   get checkout() { return byId('cart-checkout-button'); }
   get empty() { return byId('cart-empty'); }
 

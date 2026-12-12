@@ -50,7 +50,7 @@ export async function dismissKeyboard() {
 export async function waitForAttribute(el: ChainablePromiseElement, name: string, timeout = 10_000) {
   await browser.waitUntil(async () => (await el.getAttribute(name)) === 'true', {
     timeout,
-    timeoutMsg: `Expected ${el.selector} to have ${name}="true"`,
+    timeoutMsg: `Expected the element to have ${name}="true"`,
   });
 }
 
@@ -100,7 +100,7 @@ export async function scrollAboveFooter(el: ChainablePromiseElement, containerId
       await swipeWithin(containerId, towards === 'end' ? 'up' : 'down');
     }
   }
-  throw new Error(`${el.selector} could not be brought above the fixed footer.`);
+  throw new Error(`${String(await el.selector)} could not be brought above the fixed footer.`);
 }
 
 /** Parse "₹1,23,456.78" → 123456.78 */

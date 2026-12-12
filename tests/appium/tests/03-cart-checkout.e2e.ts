@@ -1,7 +1,7 @@
 import CartScreen from '../screens/CartScreen.js';
 import CatalogScreen from '../screens/CatalogScreen.js';
 import HomeScreen from '../screens/HomeScreen.js';
-import { alertButton, byId, byText, scrollAboveFooter } from '../support/app.js';
+import { alertButton, byId, byText, dismissKeyboard, scrollAboveFooter } from '../support/app.js';
 import { loginFresh } from '../support/flows.js';
 
 const SKU = 'SKU-10001'; // Annapurna Gold Sona Masoori Rice 25 kg: in stock, MOQ 2 (ADD puts 2 in the cart)
@@ -42,7 +42,7 @@ describe('Cart & checkout', () => {
   it('checkout validates the delivery step @smoke', async () => {
     await CartScreen.open();
     await raiseQty(2);
-    await scrollAboveFooter(CartScreen.checkout, 'cart-scroll');
+    await dismissKeyboard();
     await expect(CartScreen.checkout).toBeEnabled();
     await CartScreen.checkout.click();
 
@@ -59,7 +59,7 @@ describe('Cart & checkout', () => {
   it('Android back on checkout asks "Leave checkout?"', async () => {
     await CartScreen.open();
     await raiseQty(2);
-    await scrollAboveFooter(CartScreen.checkout, 'cart-scroll');
+    await dismissKeyboard();
     await CartScreen.checkout.click();
 
     await expect(byId('checkout-screen')).toBeDisplayed();
