@@ -53,9 +53,13 @@ export default function ProductForm() {
   const [sourceSheet, setSourceSheet] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   const [leave, setLeave] = useState<null | (() => void)>(null);
+  // Once saved or deleted, the screen is leaving: keep the unsaved-changes guard off.
+  // router.back() is queued, so without this, resetting `saving` would re-arm the guard
+  // before the back navigation runs and show "Discard changes?" after a successful save.
+  const [done, setDone] = useState(false);
   const scroll = useRef<ScrollViewInstance>(null);
   const dirty = JSON.stringify(f) !== JSON.stringify(initial);
-  const disablePrevention = usePreventRemove(dirty && !saving, ({ repeat }) => setLeave(() => repeat));
+  const disablePrevention = usePreventRemove(dirty && !saving && !done, ({ repeat }) => setLeave(() => repeat));
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => {
     setF((x) => ({ ...x, [k]: v }));
@@ -144,6 +148,7 @@ export default function ProductForm() {
         updatedAt: new Date().toISOString(),
       };
       actions.upsertListing(listing);
+      setDone(true);
       disablePrevention();
       toast.show(publish ? (f.active ? 'Listing published — now visible to buyers' : 'Listing saved as inactive') : 'Saved as draft', 'success');
       router.back();
@@ -161,6 +166,7 @@ export default function ProductForm() {
         text: 'Delete',
         style: 'destructive',
         onPress: () => {
+          setDone(true);
           disablePrevention();
           actions.deleteListing(existing!.id);
           toast.show('Listing deleted', 'info');
