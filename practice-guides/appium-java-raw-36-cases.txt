@@ -1,0 +1,1022 @@
+APPIUM 4 + JAVA (TestNG, Maven) - FROM INSTALL TO 36 RAW TESTS
+==============================================================
+StockPilot B2B (Android) - 36 test cases, written as RAW Java test classes.
+
+Rules for this round:
+  - One plain TestNG class per area (7 classes). Locators written inline.
+  - NO page objects, NO BaseTest class, NO utils/helpers, NO driver factory.
+    (Yes - setUp() is copied into all 7 classes. On purpose.)
+  - Total: 36 cases (5 login, 5 catalog, 4 cart/checkout, 6 gestures, 6 device,
+    2 webview, 8 marketplace).
+
+Stack: Appium server 4 + UiAutomator2 driver (Node), Java 17+, Maven,
+       io.appium:java-client 11.1.0, selenium-java 4.55.0, TestNG 7.12.0.
+       (Versions checked on Maven Central, Dec 2026. The pom and every Java snippet
+        in sections 3-5 compile with these versions. They were NOT run against a device.)
+
+====================================================================================
+1. INSTALL THE BASICS (one time, on your laptop)
+====================================================================================
+
+1.1 Node.js
+    Install Node 22 or 24 LTS (nvm is easiest):
+        nvm install 24 && nvm use 24
+        node -v          # v24.x
+        npm -v
+
+1.2 Java 17 (needed by the Android tools)
+        java -version    # must say 17
+    Set JAVA_HOME to the JDK 17 folder.
+
+1.3 Android SDK + emulator
+    Install Android Studio (only to get the SDK and the emulator manager), then:
+        Settings > Android SDK > SDK Tools: tick "Android SDK Platform-Tools",
+        "Android Emulator", "Android SDK Command-line Tools".
+    Add to your shell profile (~/.zshrc or ~/.bashrc):
+        export ANDROID_HOME=$HOME/Library/Android/sdk     # macOS
+        # export ANDROID_HOME=$HOME/Android/Sdk           # Linux
+        export PATH=$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator
+    Check:
+        adb version
+
+1.4 Create and start an emulator
+    Android Studio > Device Manager > Create device: Pixel 7, system image
+    API 34 (x86_64 on Intel/Linux, arm64 on Apple Silicon). Name it Pixel_7_API_34.
+        emulator -list-avds
+        emulator -avd Pixel_7_API_34 &
+        adb devices                      # emulator-5554   device
+    Turn animations off (faster, less flaky):
+        adb shell settings put global window_animation_scale 0
+        adb shell settings put global transition_animation_scale 0
+        adb shell settings put global animator_duration_scale 0
+
+1.5 Get the app (APK) and install it
+    Option A - download from CI (fast):
+        GitHub > Actions > "Release APK Tests" > latest green run on main >
+        Artifacts > release-apk-under-test > unzip.
+        (Artifacts expire after 30 days. If it is gone, re-run the workflow or use B.)
+    Option B - build it yourself (about 15 min the first time):
+        cd stockpilot-android && npm ci && npm run build:apk
+        APK: android/app/build/outputs/apk/release/app-release.apk
+    Install and check:
+        adb install -r path/to/app-release.apk
+        adb shell pm list packages | grep stockpilot     # package:com.stockpilot.b2b
+        adb shell am start -n com.stockpilot.b2b/.MainActivity
+
+====================================================================================
+2. FACTS ABOUT THE APP UNDER TEST
+====================================================================================
+
+    Package / bundle id : com.stockpilot.b2b
+    Main activity       : .MainActivity
+    Deep-link scheme    : stockpilot://<path>     e.g. stockpilot://product/SKU-10005
+    Password (all users): Pilot@123
+    Users               : buyer@stockpilot.in     normal buyer (use this one)
+                          approver@stockpilot.in  approver role
+                          slow@stockpilot.in      slow network on purpose
+                          glitch@stockpilot.in    4 PLANTED BUGS (sort, coupon, stepper, GST)
+                          newstore@stockpilot.in  new store, empty data
+                          locked@stockpilot.in    account is locked
+    OTP                 : 6 digits, shown in a fake SMS banner (testID otp-sms-text)
+    App-lock PIN        : 1234
+
+    Locators: every element has a testID. On Android a testID becomes the element's
+    resource-id with NO package prefix (resource-id = "login-submit-button").
+    Inspect live: Appium Inspector, or `adb shell uiautomator dump && adb pull /sdcard/window_dump.xml`.
+
+    Make each test independent: start every test from a known state (clear data
+    or log in again). Never rely on the previous test.
+
+    (Java 17 from 1.2 is also your Java for the tests. Java 21 works too.)
+
+====================================================================================
+3. SET UP APPIUM SERVER + THE JAVA PROJECT
+====================================================================================
+
+3.1 Appium server 4 (it is a Node program - the Java client only TALKS to it)
+        npm install -g appium@4
+        appium -v                                   # 4.x
+        appium driver install uiautomator2
+        appium driver list --installed              # uiautomator2 listed
+        appium driver doctor uiautomator2           # fix every red line
+
+3.2 Start the server (keep this terminal open while tests run)
+        appium --relaxed-security
+    It must print "listener started on 0.0.0.0:4723". The Java tests connect to
+    http://127.0.0.1:4723 (no /wd/hub in Appium 2+).
+    --relaxed-security is needed for some "mobile:" commands (e.g. clearApp/shell).
+
+3.3 Appium Inspector (desktop app) - find locators by clicking on the screen.
+    Remote host 127.0.0.1, port 4723, path /, capabilities:
+        { "platformName": "Android", "appium:automationName": "UiAutomator2",
+          "appium:appPackage": "com.stockpilot.b2b", "appium:appActivity": ".MainActivity",
+          "appium:noReset": true, "appium:settings[disableIdLocatorAutocompletion]": true }
+
+3.4 Maven
+        mvn -v              # 3.9+, and "Java version: 17" (or newer)
+    IDE: IntelliJ IDEA Community > New Project > Maven, or just create the folders:
+
+        my-appium-java/
+          pom.xml
+          testng.xml
+          src/test/java/tests/
+            LoginTest.java  CatalogTest.java  CartCheckoutTest.java  GesturesTest.java
+            DeviceTest.java  WebViewTest.java  MarketplaceTest.java
+
+3.5 pom.xml
+    <?xml version="1.0" encoding="UTF-8"?>
+    <project xmlns="http://maven.apache.org/POM/4.0.0"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+      <modelVersion>4.0.0</modelVersion>
+      <groupId>com.practice</groupId>
+      <artifactId>stockpilot-appium-raw</artifactId>
+      <version>1.0</version>
+
+      <properties>
+        <maven.compiler.release>17</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+      </properties>
+
+      <dependencies>
+        <dependency>
+          <groupId>io.appium</groupId>
+          <artifactId>java-client</artifactId>
+          <version>11.1.0</version>
+        </dependency>
+        <dependency>
+          <groupId>org.seleniumhq.selenium</groupId>
+          <artifactId>selenium-java</artifactId>
+          <version>4.55.0</version>
+        </dependency>
+        <dependency>
+          <groupId>org.testng</groupId>
+          <artifactId>testng</artifactId>
+          <version>7.12.0</version>
+          <scope>test</scope>
+        </dependency>
+      </dependencies>
+
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <version>3.6.1</version>
+          </plugin>
+        </plugins>
+      </build>
+    </project>
+
+    Then:  mvn -q test-compile      # downloads everything; must end with no errors
+
+3.6 testng.xml  (OPTIONAL - the pom above runs every *Test class without it.
+    Use it when you want a fixed order or a named suite:
+        mvn test -Dsurefire.suiteXmlFiles=testng.xml )
+    <!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+    <suite name="StockPilot raw" verbose="1">
+      <test name="All">
+        <classes>
+          <class name="tests.LoginTest"/>
+        </classes>
+      </test>
+    </suite>
+
+====================================================================================
+4. RAW PATTERNS YOU WILL TYPE AGAIN AND AGAIN
+====================================================================================
+
+    LOGIN FLOW (used by most cases - for now you copy it into each file / beforeEach):
+      1. Kill the app, clear its data, launch it.            -> fresh state
+      2. Tap onboarding-skip-button.                          -> login-screen visible
+      3. Type buyer@stockpilot.in into login-email-input.
+      4. Type Pilot@123 into login-password-input. Hide the keyboard.
+      5. Tap login-submit-button.                             -> otp-screen (wait 20 s)
+      6. Read otp-sms-text (wait 15 s), extract /\b\d{6}\b/.
+      7. Type the 6 digits into otp-input-0 (they spread over the 6 boxes).
+         Hide keyboard, tap otp-verify-button.                -> home-screen (wait 20 s)
+      8. PROMO POP-UP: about 1.5 s after Home appears, a promo modal shows up in
+         ~50% of launches. Wait up to 3 s for promo-modal-close; if it appears, tap it.
+         If you skip this, the next tap randomly lands on the pop-up = flaky test.
+
+    When you copy this block for the 3rd time, you will FEEL why frameworks exist.
+    That is the point of the exercise. Write down every duplicate you notice -
+    that list becomes your framework design later.
+
+  Imports you'll need most:
+      import io.appium.java_client.AppiumBy;
+      import io.appium.java_client.android.AndroidDriver;
+      import io.appium.java_client.android.options.UiAutomator2Options;
+      import io.appium.java_client.android.nativekey.AndroidKey;
+      import io.appium.java_client.android.nativekey.KeyEvent;
+      import org.openqa.selenium.*;
+      import org.openqa.selenium.interactions.*;
+      import org.openqa.selenium.remote.RemoteWebElement;
+      import org.openqa.selenium.support.ui.ExpectedConditions;
+      import org.openqa.selenium.support.ui.WebDriverWait;
+      import org.testng.Assert;
+      import org.testng.annotations.*;
+
+  Session (in @BeforeMethod) - full version in section 5
+      UiAutomator2Options options = new UiAutomator2Options()
+          .setDeviceName("Android Emulator")
+          .setAppPackage("com.stockpilot.b2b").setAppActivity(".MainActivity")
+          .setNoReset(true)                    // YOU control resets
+          .setAutoGrantPermissions(false)      // case 23 must SEE the permission dialog
+          .setNewCommandTimeout(Duration.ofSeconds(240));
+      driver = new AndroidDriver(new URL("http://127.0.0.1:4723"), options);
+      driver.setSetting("disableIdLocatorAutocompletion", true);
+        ^ React Native testIDs have NO "com.stockpilot.b2b:id/" prefix. Without this
+          setting By.id("login-submit-button") finds NOTHING.
+
+  Fresh start
+      driver.terminateApp("com.stockpilot.b2b");
+      driver.executeScript("mobile: clearApp", Map.of("appId", "com.stockpilot.b2b"));
+      driver.activateApp("com.stockpilot.b2b");
+
+  Restart WITHOUT clearing data (case 05)
+      driver.terminateApp("com.stockpilot.b2b");
+      driver.activateApp("com.stockpilot.b2b");
+
+  Find
+      driver.findElement(By.id("login-submit-button"))                     // testID
+      driver.findElement(AppiumBy.androidUIAutomator(
+          "new UiSelector().text(\"Terms of Trade\")"))                      // exact text
+      AppiumBy.androidUIAutomator("new UiSelector().textContains(\"15 days credit\")")
+      AppiumBy.androidUIAutomator(
+          "new UiSelector().className(\"android.widget.Button\").textMatches(\"(?i)^stay$\")")
+      By.xpath("//android.widget.EditText[@hint='Your name']")            // slow, last resort
+      driver.findElements(...)          // list; EMPTY list = not present (no exception)
+
+  Act / read
+      el.click();  el.clear();  el.sendKeys("text");  el.getText();
+      el.getAttribute("checked" | "enabled" | "selected" | "hint");
+      el.isDisplayed();  el.isEnabled();  el.isSelected();  el.getRect();
+
+  Waits - NEVER Thread.sleep (except case 26)
+      WebDriverWait wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+      wait.until(ExpectedConditions.visibilityOfElementLocated(By.id("home-screen")));
+      wait.until(ExpectedConditions.invisibilityOfElementLocated(By.id("catalog-skeleton")));
+      wait.until(ExpectedConditions.textToBePresentInElementLocated(By.id("chat-last-status"), "Read"));
+      wait.until(ExpectedConditions.attributeToBe(By.id("x"), "enabled", "true"));
+      // anything else - a lambda that returns true/non-null when ready:
+      wait.until(d -> Integer.parseInt(
+          d.findElement(By.id("catalog-results-count")).getText().replaceAll("\\D+", "")) > 50);
+      Longer wait for one step: new WebDriverWait(driver, Duration.ofSeconds(20)).until(...)
+      Don't ALSO set driver.manage().timeouts().implicitlyWait - mixing implicit and
+      explicit waits gives weird timings.
+
+  Optional element (promo pop-up, step 8 of the login flow)
+      try {
+        new WebDriverWait(driver, Duration.ofSeconds(3))
+            .until(ExpectedConditions.elementToBeClickable(By.id("promo-modal-close"))).click();
+      } catch (TimeoutException ignored) { /* no promo this time */ }
+
+  Asserts (TestNG: actual FIRST, expected SECOND)
+      Assert.assertEquals(actual, "Email is required");
+      Assert.assertTrue(text.contains("You save"), "Got: " + text);
+
+  !! Android gotchas you WILL hit !!
+    a) Off-screen elements do not exist for UiAutomator2. Scroll first:
+         driver.findElement(AppiumBy.androidUIAutomator(
+           "new UiScrollable(new UiSelector().scrollable(true))"
+           + ".scrollIntoView(new UiSelector().resourceId(\"settings-about-version\"))"));
+       or loop: up to N times { if found+displayed break; swipe up }.
+    b) An EMPTY EditText's getText() returns its placeholder (hint).
+       Empty check: text.isEmpty() || text.equals(el.getAttribute("hint"))
+    c) Hide the keyboard ONLY if it is open, else BACK navigates away:
+         if (driver.isKeyboardShown()) driver.hideKeyboard();
+    d) Fixed footers (cart Checkout, listing Save/Publish) are always on screen.
+       Don't scroll them; hide the keyboard and tap.
+    e) Native alert buttons may be UPPER CASE -> match with (?i).
+    f) Elements of OTHER apps (permission dialog) DO have a package prefix:
+         By.id("com.android.permissioncontroller:id/permission_allow_foreground_only_button")
+    g) StaleElementReferenceException: the screen re-rendered. Find the element again
+       right before you use it; don't keep WebElements in fields.
+
+  Deep link
+      driver.executeScript("mobile: deepLink",
+          Map.of("url", "stockpilot://product/SKU-10005", "package", "com.stockpilot.b2b"));
+
+  Gestures by element (UiAutomator2 "mobile:" commands)
+      String id = ((RemoteWebElement) el).getId();
+      driver.executeScript("mobile: longClickGesture", Map.of("elementId", id, "duration", 800));
+      driver.executeScript("mobile: doubleClickGesture", Map.of("elementId", id));
+      driver.executeScript("mobile: swipeGesture",
+          Map.of("elementId", id, "direction", "left", "percent", 0.8));
+      driver.executeScript("mobile: pinchOpenGesture", Map.of("elementId", id, "percent", 0.75));
+
+  Hardware / device
+      driver.navigate().back();                         // BACK
+      driver.pressKey(new KeyEvent(AndroidKey.HOME));   // HOME
+      driver.rotate(ScreenOrientation.LANDSCAPE);       // and PORTRAIT
+      Dimension size = driver.manage().window().getSize();
+
+  Raw swipe with W3C actions (one finger) - cases 15, 18, 27
+      PointerInput finger = new PointerInput(PointerInput.Kind.TOUCH, "finger");
+      Sequence swipe = new Sequence(finger, 1);
+      swipe.addAction(finger.createPointerMove(Duration.ZERO, PointerInput.Origin.viewport(),
+          (int) (size.width * 0.85), (int) (size.height * 0.35)));
+      swipe.addAction(finger.createPointerDown(PointerInput.MouseButton.LEFT.asArg()));
+      swipe.addAction(new Pause(finger, Duration.ofMillis(100)));     // 300 for drag & drop
+      swipe.addAction(finger.createPointerMove(Duration.ofMillis(500), PointerInput.Origin.viewport(),
+          (int) (size.width * 0.15), (int) (size.height * 0.35)));
+      swipe.addAction(finger.createPointerUp(PointerInput.MouseButton.LEFT.asArg()));
+      driver.perform(List.of(swipe));
+
+  Two fingers (pinch, case 17) - Appium CAN do it
+      Rectangle r = canvas.getRect();
+      int cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+      PointerInput f1 = new PointerInput(PointerInput.Kind.TOUCH, "finger1");
+      PointerInput f2 = new PointerInput(PointerInput.Kind.TOUCH, "finger2");
+      Sequence s1 = new Sequence(f1, 1);
+      s1.addAction(f1.createPointerMove(Duration.ZERO, PointerInput.Origin.viewport(), cx - 30, cy));
+      s1.addAction(f1.createPointerDown(PointerInput.MouseButton.LEFT.asArg()));
+      s1.addAction(f1.createPointerMove(Duration.ofMillis(400), PointerInput.Origin.viewport(), cx - 160, cy));
+      s1.addAction(f1.createPointerUp(PointerInput.MouseButton.LEFT.asArg()));
+      Sequence s2 = ... same with f2, cx + 30 -> cx + 160 ...
+      driver.perform(List.of(s1, s2));          // both fingers at the same time
+
+  WebViews (cases 27, 28, 36)
+      The release APK is not debuggable -> driver.getContextHandles() returns only
+      [NATIVE_APP]; there is no WEBVIEW context to switch to. Use native locators:
+      web text = elements with @text, <input> = android.widget.EditText with @hint.
+
+  Text -> numbers
+      Matcher m = Pattern.compile("\\b\\d{6}\\b").matcher(smsText);   // OTP
+      String otp = m.find() ? m.group() : null;
+      int count = Integer.parseInt(text.replaceAll("\\D+", ""));        // "42 products" -> 42
+      double rupees = Double.parseDouble(text.replaceAll("[^\\d.]", ""));// "₹1,23,456.50"
+
+  Smoke tags: @Test(groups = "smoke"). Run them with  mvn test -Dgroups=smoke
+      TRAP: when you filter by groups, TestNG skips @BeforeMethod/@AfterMethod unless
+      they have alwaysRun = true -> driver is null -> NullPointerException. Always write
+      @BeforeMethod(alwaysRun = true) and @AfterMethod(alwaysRun = true).
+
+  Debugging when lost
+      System.out.println(driver.getPageSource());      // the whole UI tree as XML
+      Server log: the terminal running `appium` (start it with --log appium.log to keep it)
+
+====================================================================================
+5. FIRST COMPLETE RAW CLASS (copy this, run it, make it green)
+====================================================================================
+  src/test/java/tests/LoginTest.java  (only case 01 shown - add 02..05 as more @Test methods)
+
+    package tests;
+
+    import io.appium.java_client.AppiumBy;
+    import io.appium.java_client.android.AndroidDriver;
+    import io.appium.java_client.android.options.UiAutomator2Options;
+    import org.openqa.selenium.By;
+    import org.openqa.selenium.support.ui.ExpectedConditions;
+    import org.openqa.selenium.support.ui.WebDriverWait;
+    import org.testng.Assert;
+    import org.testng.annotations.AfterMethod;
+    import org.testng.annotations.BeforeMethod;
+    import org.testng.annotations.Test;
+
+    import java.net.URL;
+    import java.time.Duration;
+    import java.util.Map;
+
+    public class LoginTest {
+
+        AndroidDriver driver;
+        WebDriverWait wait;
+
+        @BeforeMethod(alwaysRun = true) // alwaysRun: still runs when you filter by groups
+        public void setUp() throws Exception {
+            UiAutomator2Options options = new UiAutomator2Options()
+                    .setDeviceName("Android Emulator")
+                    .setAppPackage("com.stockpilot.b2b")
+                    .setAppActivity(".MainActivity")
+                    .setNoReset(true)
+                    .setAutoGrantPermissions(false)
+                    .setNewCommandTimeout(Duration.ofSeconds(240));
+
+            driver = new AndroidDriver(new URL("http://127.0.0.1:4723"), options);
+            // React Native testIDs have no "com.stockpilot.b2b:id/" prefix.
+            driver.setSetting("disableIdLocatorAutocompletion", true);
+            wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+
+            // fresh start
+            driver.terminateApp("com.stockpilot.b2b");
+            driver.executeScript("mobile: clearApp", Map.of("appId", "com.stockpilot.b2b"));
+            driver.activateApp("com.stockpilot.b2b");
+
+            new WebDriverWait(driver, Duration.ofSeconds(20))
+                    .until(ExpectedConditions.elementToBeClickable(By.id("onboarding-skip-button"))).click();
+            new WebDriverWait(driver, Duration.ofSeconds(20))
+                    .until(ExpectedConditions.visibilityOfElementLocated(By.id("login-screen")));
+        }
+
+        @Test
+        public void emptyFormShowsBothFieldErrors() {
+            driver.findElement(By.id("login-submit-button")).click();
+
+            String emailError = wait.until(ExpectedConditions.visibilityOfElementLocated(
+                    By.id("login-email-input-error"))).getText();
+            String passwordError = driver.findElement(By.id("login-password-input-error")).getText();
+
+            Assert.assertEquals(emailError, "Email is required");
+            Assert.assertEquals(passwordError, "Password is required");
+        }
+
+        @AfterMethod(alwaysRun = true)
+        public void tearDown() {
+            if (driver != null) driver.quit();
+        }
+    }
+
+  Run it (Appium server running, emulator booted):
+      mvn test -Dtest=LoginTest
+  Green? Change "Email is required" to "Email is requiredX" and run again: it MUST go red.
+  Always prove a new test can fail.
+
+  Why a new session per test (@BeforeMethod)? Slower (~3-5 s each), but every test
+  starts clean. Faster idea for the framework round: one session per class
+  (@BeforeClass) + fresh start in @BeforeMethod. Note it on your duplicates list.
+
+====================================================================================
+6. ALL 36 CASES
+====================================================================================
+How to read each case:
+  Before  = state to reach first (in @BeforeMethod or at the start of the test)
+  Steps   = what the user does (testIDs in lower-case-dashes)
+  Expect  = assertions. Write ALL of them. A test without asserts is not a test.
+  Java    = the API to use
+  Trap    = what made this case flaky in the real suite
+
+--------------------------------------------------------------------------------------------
+FILE: src/test/java/tests/LoginTest.java
+--------------------------------------------------------------------------------------------
+
+CASE 01. Empty login form shows both field errors
+  Before: Fresh start (clear app data, launch). Skip onboarding.
+  Steps:
+    1. Tap login-submit-button without typing anything.
+  Expect:
+    - login-email-input-error has text 'Email is required'
+    - login-password-input-error has text 'Password is required'
+  Java: wait.until(visibilityOfElementLocated(By.id("login-email-input-error"))).getText();
+    Assert.assertEquals(actual, expected)
+
+CASE 02. Wrong password shows the error banner
+  Before: Fresh start. Skip onboarding.
+  Steps:
+    1. Type buyer@stockpilot.in into login-email-input.
+    2. Type wrong123 into login-password-input.
+    3. Tap login-submit-button.
+    4. Scroll down until login-error-message is on screen.
+  Expect:
+    - login-error-message contains 'Incorrect email or password'
+  Java: Assert.assertTrue(text.contains("Incorrect email or password"), text) - always pass
+    the actual text as the message
+  Trap: The banner can sit below the keyboard / footer. Hide the keyboard first.
+
+CASE 03. Locked account cannot sign in
+  Before: Fresh start. Skip onboarding.
+  Steps:
+    1. Log in with locked@stockpilot.in / Pilot@123.
+    2. Scroll to login-error-message.
+  Expect:
+    - login-error-message matches /locked/i
+  Java: Assert.assertTrue(text.toLowerCase().contains("locked"), text)
+
+CASE 04. Wrong OTP, then the OTP from the SMS banner signs in   [groups = "smoke"]
+  Before: Fresh start. Skip onboarding.
+  Steps:
+    1. Log in with buyer@stockpilot.in / Pilot@123.
+    2. Wait for otp-screen (up to 20 s).
+    3. Wait for otp-sms-text (up to 15 s) and read its text. Pull the 6-digit code out with
+      the regex /\b\d{6}\b/.
+    4. Type 000000 into otp-input-0, hide keyboard, tap otp-verify-button.
+    5. Check otp-error, then type the real code into otp-input-0 and tap otp-verify-button
+      again.
+    6. Handle the promo pop-up (section 4, step 8).
+  Expect:
+    - otp-error contains 'Incorrect OTP'
+    - home-screen is visible
+    - header-title contains 'Ravi'
+  Java: Pattern.compile("\\b\\d{6}\\b").matcher(smsText); sendKeys("123456") on By.id("otp-
+    input-0") spreads the digits
+  Trap: The SMS banner appears ~2 s after the OTP screen and hides after 8 s. Read it
+    straight away.
+
+CASE 05. 'Remember me' pre-fills the email after an app restart
+  Before: Fresh start. Skip onboarding.
+  Steps:
+    1. Type email + password, tap login-remember-checkbox (make sure it becomes checked).
+    2. Submit, finish OTP, wait for Home (handle promo).
+    3. Tap tab-account. Scroll account-scroll until account-row-logout is on screen. Tap it.
+    4. A NATIVE alert titled 'Log out?' appears. Tap its 'Log out' button.
+    5. login-screen is visible.
+    6. Kill the app and launch it again WITHOUT clearing data.
+  Expect:
+    - login-email-input has value buyer@stockpilot.in
+  Java: Native alert button: AppiumBy.androidUIAutomator("new
+    UiSelector().className(\"android.widget.Button\").textMatches(\"(?i)^log out$\")").
+    Checkbox: getAttribute("checked").equals("true"). Restart: driver.terminateApp(pkg);
+    driver.activateApp(pkg)
+  Trap: Android may show alert buttons in UPPER CASE: match ignoring case.
+
+--------------------------------------------------------------------------------------------
+FILE: src/test/java/tests/CatalogTest.java
+--------------------------------------------------------------------------------------------
+
+CASE 06. Search narrows the results and shows the keyword   [groups = "smoke"]
+  Before: Login flow, then tap tab-catalog. Wait until catalog-skeleton is gone and catalog-
+    results-count no longer says 'Searching'.
+  Steps:
+    1. Read the number in catalog-results-count (call it ALL).
+    2. Type ghee into catalog-search-input.
+    3. Wait until catalog-results-count contains “ghee” (curly quotes!), then wait for
+      results again.
+    4. Read the number again (FILTERED).
+  Expect:
+    - FILTERED > 0
+    - FILTERED < ALL
+  Java: wait.until(textToBePresentInElementLocated(By.id("catalog-results-count"),
+    "“ghee”")); Integer.parseInt(text.replaceAll("\\D+", ""))
+  Trap: 400 ms debounce + API latency. Wait for the OUTCOME, never sleep.
+
+CASE 07. Nonsense search shows the empty state; clearing restores results
+  Before: Login flow, then tap tab-catalog. Wait until catalog-skeleton is gone and catalog-
+    results-count no longer says 'Searching'.
+  Steps:
+    1. Type zzzz-no-such-product into catalog-search-input.
+    2. Wait for catalog-empty (15 s). Hide the keyboard.
+    3. Tap catalog-empty-action (clears the search).
+    4. Wait for results.
+  Expect:
+    - catalog-search-input is empty
+    - results count goes back above 50 (poll for it)
+  Java: Empty Android field returns its placeholder as text: check text.isEmpty() ||
+    text.equals(el.getAttribute("hint")). Poll: new WebDriverWait(driver,
+    Duration.ofSeconds(15)).until(d -> count(d) > 50)
+  Trap: See the Appium note: toHaveText('') FAILS on an empty field.
+
+CASE 08. Sort 'Price: Low to High' puts the cheapest first
+  Before: Login flow, then tap tab-catalog. Wait until catalog-skeleton is gone and catalog-
+    results-count no longer says 'Searching'.
+  Steps:
+    1. Tap catalog-sort-button, then catalog-sort-option-price_asc. Wait for results.
+    2. Collect every price text on screen that matches /^₹[\d,]+(\.\d+)?$/ and parse each to
+      a number.
+  Expect:
+    - more than 1 price found
+    - the list equals itself sorted ascending
+  Java: driver.findElements(AppiumBy.androidUIAutomator("new
+    UiSelector().textMatches(\"^₹[0-9,]+([.][0-9]+)?$\")")); copy to a List<Double>, sort a
+    copy, Assert.assertEquals(actual, sorted)
+  Trap: Lists are virtualised: you only get what is on screen. That is enough. Parse
+    '₹1,23,456.78' by removing everything except digits and dot.
+
+CASE 09. Long-press a product opens quick actions; add to favourites
+  Before: Login flow, then tap tab-catalog. Wait until catalog-skeleton is gone and catalog-
+    results-count no longer says 'Searching'.
+  Steps:
+    1. Long-press product-card-SKU-10001-open for 800 ms.
+    2. Tap quick-action-favorite.
+  Expect:
+    - catalog-quick-actions visible after the long-press
+    - toast-message contains 'favourites'
+  Java: driver.executeScript("mobile: longClickGesture", Map.of("elementId",
+    ((RemoteWebElement) el).getId(), "duration", 800))
+  Trap: The toast disappears after ~3.5 s. Assert it immediately.
+
+CASE 10. Category chip filters the list
+  Before: Login flow, then tap tab-catalog. Wait until catalog-skeleton is gone and catalog-
+    results-count no longer says 'Searching'.
+  Steps:
+    1. Tap catalog-category-dairy. Wait for results.
+  Expect:
+    - catalog-category-dairy is selected
+    - results count < 20
+  Java: Assert.assertTrue(chip.isSelected()) or getAttribute("selected")
+
+--------------------------------------------------------------------------------------------
+FILE: src/test/java/tests/CartCheckoutTest.java
+--------------------------------------------------------------------------------------------
+
+CASE 11. Coupon below minimum shows an error, then applies after raising quantity
+  Before: Login flow, tap tab-catalog, wait for results, scroll to product-add-SKU-10001 and
+    tap it. Assert toast-message contains 'to cart' (immediately). ADD puts the MOQ (2 bags)
+    in the cart.
+  Steps:
+    1. Open the cart: tap header-cart-button (the first one). cart-screen visible.
+    2. Scroll cart-scroll to cart-coupon-input, type B2B10, scroll to cart-coupon-apply-
+      button, tap it.
+    3. Check the error.
+    4. Scroll to cart-item-qty-SKU-10001-single-increment and tap it 4 times.
+    5. Apply B2B10 again.
+  Expect:
+    - cart-coupon-input-error contains 'more to use this code'
+    - cart-item-qty-SKU-10001-single-value is a number
+    - cart-coupon-status contains 'You save'
+  Java: el.clear(); el.sendKeys("B2B10"); loop 4x click(); assert getText().contains(...)
+  Trap: B2B10 needs a ₹5,000 subtotal. Item IDs end in -<sku>-<variant>; this product's
+    variant is 'single'.
+
+CASE 12. Swipe left deletes an item; the empty state appears
+  Before: Login flow, tap tab-catalog, wait for results, scroll to product-add-SKU-10001 and
+    tap it. Assert toast-message contains 'to cart' (immediately). ADD puts the MOQ (2 bags)
+    in the cart.
+  Steps:
+    1. Open the cart.
+    2. Swipe cart-item-SKU-10001-single to the LEFT to reveal the red Delete action.
+    3. Tap cart-item-delete-SKU-10001-single.
+  Expect:
+    - cart-empty is visible
+  Java: driver.executeScript("mobile: swipeGesture", Map.of("elementId", id, "direction",
+    "left", "percent", 0.8))
+
+CASE 13. Checkout validates the delivery step   [groups = "smoke"]
+  Before: Login flow, tap tab-catalog, wait for results, scroll to product-add-SKU-10001 and
+    tap it. Assert toast-message contains 'to cart' (immediately). ADD puts the MOQ (2 bags)
+    in the cart.
+  Steps:
+    1. Open the cart. Tap the qty increment twice.
+    2. Tap cart-checkout-button.
+    3. checkout-step-0-active visible. Tap checkout-continue-button.
+    4. checkout-step-1-active visible. Tap checkout-continue-button again without choosing
+      anything.
+  Expect:
+    - cart-checkout-button is enabled before tapping
+    - checkout-delivery-date-error = 'Select a delivery date'
+    - checkout-slot-error = 'Select a delivery slot'
+    - checkout-slot-evening is DISABLED
+  Java: Assert.assertTrue(el.isEnabled()) / Assert.assertFalse(el.isEnabled())
+  Trap: cart-checkout-button lives in a FIXED FOOTER (position absolute). Never try to
+    scroll it 'above the footer': it is always on screen. Just hide the keyboard and tap.
+
+CASE 14. Android Back on checkout asks 'Leave checkout?'
+  Before: Login flow, tap tab-catalog, wait for results, scroll to product-add-SKU-10001 and
+    tap it. Assert toast-message contains 'to cart' (immediately). ADD puts the MOQ (2 bags)
+    in the cart.
+  Steps:
+    1. Open the cart, increment twice, tap cart-checkout-button. checkout-screen visible.
+    2. Press the Android hardware BACK button.
+    3. A native alert 'Leave checkout?' appears. Tap 'Stay'.
+  Expect:
+    - 'Leave checkout?' alert visible
+    - checkout-screen still visible after Stay
+  Java: driver.navigate().back() or driver.pressKey(new KeyEvent(AndroidKey.BACK)); alert
+    button by UiSelector textMatches "(?i)^stay$"
+  Trap: Android only.
+
+--------------------------------------------------------------------------------------------
+FILE: src/test/java/tests/GesturesTest.java
+--------------------------------------------------------------------------------------------
+
+CASE 15. Swipe through the onboarding slides
+  Before: Fresh start (do NOT skip onboarding).
+  Steps:
+    1. onboarding-dot-0-active visible.
+    2. Swipe horizontally from 85% to 15% of the screen width at 35% of the height, over 500
+      ms.
+    3. onboarding-dot-1-active visible. Swipe again.
+  Expect:
+    - onboarding-get-started-button visible after the second swipe
+  Java: Dimension size = driver.manage().window().getSize(); PointerInput + Sequence +
+    driver.perform(List.of(swipe)) - see section 4
+  Trap: Short swipes don't cross the page-snap threshold. Travel most of the width.
+
+CASE 16. Long-press the logo for 1.2 s opens the hidden test-account picker
+  Before: Fresh start. Skip onboarding.
+  Steps:
+    1. Long-press login-logo for 1500 ms.
+    2. Tap test-account-approver.
+  Expect:
+    - test-accounts-sheet visible
+    - login-email-input value = approver@stockpilot.in
+  Java: mobile: longClickGesture with duration 1500; value via getText()
+  Trap: 1.2 s is the minimum; hold a bit longer.
+
+CASE 17. Pinch-to-zoom on the product image
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://product/SKU-10003. Tap product-image-0.
+    2. image-viewer-zoom-level = '1.0×'.
+    3. Pinch OUT on image-viewer-canvas: two fingers start 30 px left/right of the centre
+      and move to 160 px left/right over 400 ms.
+  Expect:
+    - parseFloat(image-viewer-zoom-level text) > 1.5
+  Java: Appium CAN pinch: two PointerInput fingers, two Sequences,
+    driver.perform(List.of(s1, s2)) - see section 4. Shortcut: mobile: pinchOpenGesture with
+    percent 0.75
+  Trap: This is the one case where the two tools differ. Good interview talking point.
+
+CASE 18. Drag & drop re-orders the quick list
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://quick-list.
+    2. quick-list-position-SKU-10001 = '#1'.
+    3. Get the centre of quick-list-handle-SKU-10001 (FROM) and quick-list-handle-SKU-10027
+      (TO).
+    4. Press at FROM, hold ~300 ms (move 5 px), then move to TO over ~900 ms, release.
+  Expect:
+    - quick-list-position-SKU-10001 = '#4'
+  Java: Rectangle r = el.getRect(); centre = r.x + r.width/2. Sequence: move, down, Pause
+    300 ms, small move, move to target over 900 ms, up
+  Trap: Without the hold, the row scrolls instead of dragging.
+
+CASE 19. Scroll until an element is visible
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://settings.
+    2. Scroll until settings-about-version is on screen.
+  Expect:
+    - settings-about-version visible
+  Java: driver.findElement(AppiumBy.androidUIAutomator("new UiScrollable(new
+    UiSelector().scrollable(true)).scrollIntoView(new UiSelector().resourceId(\"settings-
+    about-version\"))"))
+  Trap: Appium (UiAutomator2) does not find elements that are off screen. Scroll first, then
+    find.
+
+CASE 20. Double-tap the product image adds it to favourites
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://product/SKU-10010.
+    2. Double-tap product-image-0.
+  Expect:
+    - toast-message = 'Added to favourites'
+  Java: driver.executeScript("mobile: doubleClickGesture", Map.of("elementId", id))
+  Trap: A single tap opens the image viewer instead.
+
+--------------------------------------------------------------------------------------------
+FILE: src/test/java/tests/DeviceTest.java
+--------------------------------------------------------------------------------------------
+
+CASE 21. Deep link opens a product page directly   [groups = "smoke"]
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://product/SKU-10005.
+  Expect:
+    - product-screen visible
+    - product-sku contains 'SKU-10005'
+  Java: driver.executeScript("mobile: deepLink", Map.of("url",
+    "stockpilot://product/SKU-10005", "package", "com.stockpilot.b2b"))
+
+CASE 22. Promo deep link stores the coupon in the cart
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://promo/DIWALI25.
+    2. Tap promo-cart-button.
+  Expect:
+    - promo-code = 'DIWALI25'
+    - cart-screen visible
+  Java: mobile: deepLink, then assert text and visibility
+
+CASE 23. Camera permission: allow from the system dialog
+  Before: Run the LOGIN FLOW (section 4) first. The camera permission must NOT already be
+    granted (clearing app data resets it).
+  Steps:
+    1. Tap tab-scan, then scan-allow-camera-button.
+    2. The ANDROID system permission dialog appears. Tap 'While using the app' (allow).
+  Expect:
+    - scan-camera-container visible (allow up to 15 s)
+  Java: Keep setAutoGrantPermissions(false). Tap
+    By.id("com.android.permissioncontroller:id/permission_allow_foreground_only_button") -
+    other apps' ids DO have a package prefix
+  Trap: The dialog's button text/ids differ between Android versions. Inspect it on your
+    emulator first.
+
+CASE 24. Manual barcode lookup with checksum validation
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Tap tab-scan. Type 1234567890123 into scan-manual-input.
+    2. Scroll (scan-scroll) to scan-manual-submit-button and tap it. Check the error.
+    3. Scroll to scan-sample-0 and tap it (fills a valid EAN).
+    4. Tap scan-manual-submit-button again. Scroll to scan-result-card.
+  Expect:
+    - scan-manual-input-error contains 'valid check digit'
+    - scan-result-card visible
+  Java: sendKeys(), UiScrollable scrollIntoView for the button / sample / result card
+
+CASE 25. Rotate to landscape on Reports
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://reports. Scroll to reports-rotate-hint.
+    2. Rotate the device to LANDSCAPE.
+    3. Rotate back to PORTRAIT at the end (always - even if the test fails).
+  Expect:
+    - reports-rotate-hint visible in portrait
+    - reports-rotate-hint hidden in landscape
+  Java: driver.rotate(ScreenOrientation.LANDSCAPE); rotate back in a try/finally or
+    @AfterMethod(alwaysRun = true)
+  Trap: If you forget to rotate back, every later test runs in landscape. Use try/finally or
+    @AfterMethod.
+
+CASE 26. App lock appears after the app was in the background
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://settings. Scroll to settings-app-lock-switch and tap it
+      (now checked).
+    2. Press the HOME button. Wait 6 seconds (the feature locks after 5 s - here a fixed
+      wait is correct).
+    3. Bring the app back with the deep link stockpilot://settings (resumes the same
+      activity).
+    4. Enter PIN 1234: tap app-lock-key-1, -2, -3, -4.
+  Expect:
+    - settings-app-lock-switch checked
+    - app-lock-screen visible after returning
+    - app-lock-screen hidden after the PIN
+  Java: driver.pressKey(new KeyEvent(AndroidKey.HOME)); Thread.sleep(6000) is OK HERE ONLY;
+    checked via getAttribute("checked")
+  Trap: Relaunching with activateApp may not keep the background timer. The deep link
+    resumes the existing activity.
+
+--------------------------------------------------------------------------------------------
+FILE: src/test/java/tests/WebViewTest.java
+--------------------------------------------------------------------------------------------
+
+CASE 27. Scrolling Terms to the end enables the native accept button
+  Before: Login flow, then tap tab-account.
+  Steps:
+    1. Scroll to account-row-terms and tap it.
+    2. webview-accept-button is DISABLED.
+    3. Inside the WebView (testID webview), check the text 'Terms of Trade'.
+    4. Scroll the WebView with REAL touch swipes until '— End of document —' is visible,
+      then one more swipe.
+    5. webview-accept-button is ENABLED. Tap it.
+  Expect:
+    - accept button disabled at start
+    - 'Terms of Trade' visible
+    - accept button enabled after reaching the end
+  Java: No WEBVIEW context on a release APK (driver.getContextHandles() = [NATIVE_APP]). Use
+    native locators: AppiumBy.androidUIAutomator("new UiSelector().text(\"Terms of
+    Trade\")"). Swipe with W3C actions inside the WebView's getRect()
+  Trap: Programmatic scroll does not fire the page's read-to-end event. Use real swipes.
+
+CASE 28. Feedback form shows web validation for a missing rating
+  Before: Login flow, then tap tab-account.
+  Steps:
+    1. Scroll to account-row-feedback and tap it.
+    2. In the WebView: tap the input whose hint is 'Your name', type Ravi.
+    3. Tap the input whose hint is 'Comments', type 'Delivery was quick and the cartons were
+      intact.'
+    4. Hide the keyboard. Scroll to the 'Submit feedback' button and tap it.
+  Expect:
+    - 'Your name' / 'Comments' inputs focused before typing
+    - 'Please select a rating.' visible
+  Java: By.xpath("//android.widget.EditText[@hint='Your name']") (inspect first); click()
+    then sendKeys()
+  Trap: HTML <label>s become the native 'hint' of the input on Android.
+
+--------------------------------------------------------------------------------------------
+FILE: src/test/java/tests/MarketplaceTest.java
+--------------------------------------------------------------------------------------------
+
+CASE 29. Switching to seller mode unlocks the Seller Hub
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Tap tab-account, then account-mode-switch-seller.
+    2. Check the badge, then tap account-open-seller-hub.
+  Expect:
+    - account-mode-badge contains text matching /seller/i
+    - seller-hub-screen visible
+    - seller-mode-off-card hidden
+  Java: Assert.assertTrue(badge.getText().toLowerCase().contains("seller")); hidden:
+    driver.findElements(By.id(...)).isEmpty() or invisibilityOfElementLocated
+
+CASE 30. Add product: publish validation, max 6 specs, save as draft
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://seller/product-form. Tap listing-publish-button (empty
+      form).
+    2. Type 'Groundnut Oil 15 L Tin' into listing-title-input.
+    3. 5 times: scroll (listing-form-scroll) to listing-add-spec-button, tap it, check
+      listing-spec-count = '2/6' ... '6/6'.
+    4. Check listing-add-spec-button is now disabled.
+    5. Tap listing-save-draft-button.
+    6. Open deep link stockpilot://seller/products, type the title into my-products-search-
+      input.
+  Expect:
+    - listing-title-input-error = 'Title must be at least 10 characters'
+    - listing-photos-error = 'Add at least one photo'
+    - listing-title-input-counter = '22/80'
+    - spec count reaches '6/6' and the add button is disabled
+    - after Save as draft: home-screen visible within 20 s (NO 'Discard changes?' dialog)
+    - the listing title is visible in My products
+  Java: Loop 5 times: click add, assert listing-spec-count text = (i+2)+"/6".
+    Assert.assertFalse(addButton.isEnabled())
+  Trap: This test found a real bug (fixed in PR #1): saving showed 'Discard changes?'. If
+    listing-discard-dialog appears, your APK is older than the fix.
+
+CASE 31. Lead status: send a quotation
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://seller/lead/LD-9031.
+    2. Check lead-detail-status says 'new'.
+    3. Scroll (lead-detail-scroll) to lead-status-select-quoted and tap it.
+    4. Type 1800 into lead-quote-input. Hide the keyboard.
+    5. Scroll to lead-quote-send-button and tap it.
+  Expect:
+    - lead-detail-status contains /^new$/i
+    - lead-quote-total contains '72,000' (40 × 1,800)
+    - lead-detail-quote contains '1,800'
+  Java: Assert.assertTrue(total.getText().contains("72,000"))
+
+CASE 32. Inbox: swipe left to archive, then UNDO from the toast
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://messages.
+    2. Swipe conversation-C-logistics LEFT. Tap conversation-archive-C-logistics.
+    3. Tap toast-action (UNDO) quickly.
+  Expect:
+    - the row is hidden after archive
+    - the row is visible again after UNDO
+  Java: mobile: swipeGesture left on the row; wait.until(invisibilityOfElementLocated(...));
+    then click toast-action fast
+  Trap: The UNDO toast disappears after ~3.5 s.
+
+CASE 33. Chat: status goes Sent → Delivered → Read and the buyer replies
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Open deep link stockpilot://chat?cid=C-buyer-1.
+    2. Type 'Best I can do is ₹1,800' into chat-input. Tap chat-send-button.
+  Expect:
+    - chat-last-status = 'Read' within 6 s
+    - chat-typing-indicator hidden within 8 s
+    - a message containing '15 days credit' is visible
+  Java: new WebDriverWait(driver,
+    Duration.ofSeconds(6)).until(textToBePresentInElementLocated(By.id("chat-last-status"),
+    "Read")); text via UiSelector().textContains("15 days credit")
+  Trap: The status changes over time: assert the final state with a timeout, not each step
+    with sleeps.
+
+CASE 34. Compare two products side by side
+  Before: Run the LOGIN FLOW (section 4) first.
+  Steps:
+    1. Tap tab-catalog.
+    2. For SKU-10001 and SKU-10002: long-press product-card-<sku>-open (800 ms), tap quick-
+      action-compare, wait for catalog-quick-actions to be hidden.
+    3. Wait for the toast to be hidden (it covers the compare bar).
+    4. Tap catalog-compare-open. Swipe compare-table-scroll LEFT.
+    5. Scroll to compare-best-price.
+  Expect:
+    - catalog-compare-count = '2 selected to compare'
+    - compare-screen visible
+    - compare-column-SKU-10002 visible
+    - compare-best-price visible
+  Java: mobile: longClickGesture, mobile: swipeGesture, UiScrollable
+  Trap: Tapping the compare bar while the toast covers it taps the toast.
+
+CASE 35. Live exchange rates load from the internet   [groups = "online"]
+  Before: Run the LOGIN FLOW (section 4) first. Device needs internet.
+  Steps:
+    1. Open deep link stockpilot://market.
+    2. Wait for market-rate-USD (up to 20 s). Read market-rate-USD-inr and parse the number.
+  Expect:
+    - 50 < rate < 150
+  Java: Double.parseDouble(text.replaceAll("[^\\d.]", "")); assert 50 < rate < 150
+  Trap: Live data: assert a RANGE, never an exact value.
+
+CASE 36. Web portal: log in to a live practice site inside the WebView   [groups = "online"]
+  Before: Run the LOGIN FLOW (section 4) first. Device needs internet.
+  Steps:
+    1. Open deep link stockpilot://browser?url=https%3A%2F%2Fthe-
+      internet.herokuapp.com%2Flogin (URL-encoded!).
+    2. Inside browser-webview: wait for 'Login Page' (30 s).
+    3. Tap the input with hint 'Username', type tomsmith. Check its value.
+    4. Tap the input with hint 'Password', type SuperSecretPassword!
+    5. Tap the 'Login' button.
+  Expect:
+    - 'You logged into a secure area!' visible (30 s)
+    - browser-back-button (native toolbar) is enabled
+  Java: URLEncoder.encode(url, StandardCharsets.UTF_8) for the inner URL; EditText by hint;
+    button by UiSelector text "Login"
+  Trap: encodeURIComponent() the inner URL. Positional XPath indexes change while the
+    WebView scrolls - locate by hint/text.
+
+====================================================================================
+7. RUNNING
+====================================================================================
+    appium --relaxed-security                       # terminal 1, keep running
+    mvn test                                        # terminal 2: every *Test class
+    mvn test -Dtest=CartCheckoutTest                # one class
+    mvn test -Dtest=CartCheckoutTest#couponBelowMinimum   # one method
+    mvn test -Dgroups=smoke                         # cases 04, 06, 13, 21
+    Reports: target/surefire-reports/index.html  (and emailable-report.html)
+
+    Expected time on a laptop emulator: ~15-20 min for all 36.
+
+====================================================================================
+8. CHECKLIST BEFORE YOU START THE FRAMEWORK
+====================================================================================
+  [ ] All 36 written and green (including pinch - Appium can do two fingers)
+  [ ] Each test passes ALONE (-Dtest=Class#method) and in the full run
+  [ ] Full run passes 3 times in a row (flaky = not done)
+  [ ] No Thread.sleep except case 26 (the 6 s app-lock wait)
+  [ ] Run as glitch@stockpilot.in: the sort, coupon and stepper cases should FAIL.
+      That proves your asserts work.
+  [ ] Your "duplicates" list is written. Typical items: driver setup/quit, fresh start,
+      login+OTP, promo dismiss, deep link, hide keyboard, scroll-until-visible, swipe,
+      parse rupees, native alert buttons. In the framework round these become:
+      BaseTest (driver lifecycle), DriverFactory + config.properties (caps), Page
+      Objects (screens), a Gestures/Actions utility, a listener for screenshots on
+      failure, and ThreadLocal<AndroidDriver> when you go parallel.
+
+Reference (only AFTER you try yourself): finished TypeScript versions live in
+tests/mobilewright/ and tests/appium/ of this repo - same cases, different language.
