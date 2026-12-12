@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Animated, PanResponder, Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Animated, PanResponder, Pressable, ScrollView, Text, View, useAnimatedValue } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -26,7 +26,7 @@ export default function QuickList() {
   const items = state.quickList.filter((q) => PRODUCT_BY_SKU[q.sku]);
   const [dragging, setDragging] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
-  const dragY = useRef(new Animated.Value(0)).current;
+  const dragY = useAnimatedValue(0);
   const from = useRef<number | null>(null);
   const hoverRef = useRef<number | null>(null);
 
@@ -154,10 +154,15 @@ function DraggableRow({
   const { c } = useTheme();
   const p = PRODUCT_BY_SKU[item.sku];
   const cb = useRef({ onStart, onMove, onEnd });
-  cb.current = { onStart, onMove, onEnd };
+  // Keep the gesture handlers pointing at the latest callbacks.
+  useLayoutEffect(() => {
+    cb.current = { onStart, onMove, onEnd };
+  });
 
   const responder = useMemo(
     () =>
+      // The ref is read only inside gesture callbacks, never while rendering.
+      // eslint-disable-next-line react-hooks/refs
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,

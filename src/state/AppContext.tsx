@@ -345,6 +345,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const actions = useMemo(() => makeActions(update), [update]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // The mock API (src/data/api.ts) runs outside React and reads the latest state from here.
+  // It is set during render so that child effects calling the API right after a state
+  // change already see it; an effect would run after those child effects.
+  // eslint-disable-next-line react-hooks/immutability
   runtime.state = state;
 
   useEffect(() => {

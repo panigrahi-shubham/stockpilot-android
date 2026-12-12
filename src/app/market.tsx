@@ -57,9 +57,13 @@ export default function Market() {
   }, []);
 
   useEffect(() => {
+    // Loading data on mount is what this effect is for.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
   }, [load]);
   useEffect(() => {
+    // Loading data on mount is what this effect is for.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadSeries(chartCode);
   }, [chartCode, loadSeries]);
 

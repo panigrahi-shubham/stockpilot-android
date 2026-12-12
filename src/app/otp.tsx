@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View, type TextInputInstance } from 'react-native';
+import { Animated, KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View, type TextInputInstance, useAnimatedValue } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,7 +29,7 @@ export default function Otp() {
   const [verifying, setVerifying] = useState(false);
   const [sms, setSms] = useState<string | null>(null);
   const refs = useRef<(TextInputInstance | null)[]>([]);
-  const smsAnim = useRef(new Animated.Value(-140)).current;
+  const smsAnim = useAnimatedValue(-140);
 
   const send = async () => {
     try {
@@ -45,6 +45,8 @@ export default function Otp() {
   };
 
   useEffect(() => {
+    // Loading data on mount is what this effect is for.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     send();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

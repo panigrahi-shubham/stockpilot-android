@@ -9,6 +9,7 @@ import {
   Text,
   TextInput,
   View,
+  useAnimatedValue,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,7 +28,7 @@ const ToastCtx = createContext<{ show: (message: string, type?: ToastType, actio
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState<ToastItem | null>(null);
-  const anim = useRef(new Animated.Value(0)).current;
+  const anim = useAnimatedValue(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const insets = useSafeAreaInsets();
   const { c } = useTheme();
@@ -133,7 +134,7 @@ export function Sheet({
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  const slide = useRef(new Animated.Value(0)).current;
+  const slide = useAnimatedValue(0);
   useEffect(() => {
     if (visible) {
       slide.setValue(0);
@@ -333,7 +334,7 @@ export function LoadingOverlay({ visible, message }: { visible: boolean; message
 
 function Spinner() {
   const { c } = useTheme();
-  const rot = useRef(new Animated.Value(0)).current;
+  const rot = useAnimatedValue(0);
   useEffect(() => {
     const loop = Animated.loop(Animated.timing(rot, { toValue: 1, duration: 900, useNativeDriver: true }));
     loop.start();

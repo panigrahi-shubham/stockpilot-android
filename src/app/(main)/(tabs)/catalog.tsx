@@ -47,7 +47,7 @@ export default function Catalog() {
   const [focused, setFocused] = useState(false);
   const [category, setCategory] = useState<CategoryId | 'all'>((params.category as CategoryId) ?? 'all');
   const [sort, setSort] = useState<Sort>('relevance');
-  const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<Filters>(() => (params.favorites ? { ...DEFAULT_FILTERS, favoritesOnly: true } : DEFAULT_FILTERS));
   const [items, setItems] = useState<Product[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -67,12 +67,13 @@ export default function Catalog() {
   useEffect(() => {
     if (params.focus) setTimeout(() => inputRef.current?.focus(), 350);
   }, [params.focus]);
-  useEffect(() => {
-    if (params.category) setCategory(params.category as CategoryId);
-  }, [params.category]);
-  useEffect(() => {
-    if (params.favorites) setFilters((f) => ({ ...f, favoritesOnly: true }));
-  }, [params.favorites]);
+  // Apply new route params (e.g. a category link from Home) when they change.
+  const [seenParams, setSeenParams] = useState({ category: params.category, favorites: params.favorites });
+  if (params.category !== seenParams.category || params.favorites !== seenParams.favorites) {
+    setSeenParams({ category: params.category, favorites: params.favorites });
+    if (params.category && params.category !== seenParams.category) setCategory(params.category as CategoryId);
+    if (params.favorites && params.favorites !== seenParams.favorites) setFilters((f) => ({ ...f, favoritesOnly: true }));
+  }
 
   // Debounce typing → query (400ms), like a real search box.
   useEffect(() => {
@@ -119,6 +120,8 @@ export default function Catalog() {
   );
 
   useEffect(() => {
+    // Fetching data when the query changes is what this effect is for.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     load(1);
   }, [load]);
 
@@ -391,9 +394,12 @@ function toolBtn(c: ReturnType<typeof useTheme>['c']) {
 function FilterSheet({ visible, initial, onClose, onApply }: { visible: boolean; initial: Filters; onClose: () => void; onApply: (f: Filters) => void }) {
   const { c } = useTheme();
   const [f, setF] = useState<Filters>(initial);
-  useEffect(() => {
+  // Start from the applied filters each time the sheet opens.
+  const [seen, setSeen] = useState({ visible, initial });
+  if (seen.visible !== visible || seen.initial !== initial) {
+    setSeen({ visible, initial });
     if (visible) setF(initial);
-  }, [visible, initial]);
+  }
   return (
     <Sheet
       visible={visible}

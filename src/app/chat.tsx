@@ -74,6 +74,8 @@ export default function Chat() {
   const send = (body: string, attachment?: string) => {
     const msg = body.trim();
     if (!msg && !attachment) return;
+    // Runs from the send button handler, not during render.
+    // eslint-disable-next-line react-hooks/purity
     const id = `m${Date.now()}`;
     actions.pushMessage(conv.id, { id, from: 'me', text: msg || 'Sent an attachment', attachment, at: new Date().toISOString(), status: 'sent' });
     setText('');

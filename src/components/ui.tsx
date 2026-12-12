@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -12,6 +12,7 @@ import {
   TextStyle,
   View,
   ViewStyle,
+  useAnimatedValue,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { font, radius, space, useTheme } from '@/theme';
@@ -615,7 +616,12 @@ export function Stepper({
 }) {
   const { c } = useTheme();
   const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
+  // Show the new value when it changes from outside (e.g. + / − or a cart update).
+  const [shown, setShown] = useState(value);
+  if (value !== shown) {
+    setShown(value);
+    setText(String(value));
+  }
   const h = compact ? 34 : 42;
   const commit = () => {
     const n = parseInt(text, 10);
@@ -838,7 +844,7 @@ export function ErrorState({ message, onRetry, testID = 'error-state' }: { messa
 
 export function Skeleton({ width, height, style, radius: r = 8 }: { width: number | `${number}%`; height: number; style?: StyleProp<ViewStyle>; radius?: number }) {
   const { c } = useTheme();
-  const opacity = useRef(new Animated.Value(0.5)).current;
+  const opacity = useAnimatedValue(0.5);
   useEffect(() => {
     const loop = Animated.loop(
       Animated.sequence([

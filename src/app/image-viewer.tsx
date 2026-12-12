@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Animated, PanResponder, Pressable, StatusBar, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, PanResponder, Pressable, StatusBar, Text, View, useWindowDimensions, useAnimatedValue } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,9 +26,9 @@ export default function ImageViewer() {
   const [img, setImg] = useState(Number(index ?? 0));
   const [zoom, setZoom] = useState(1);
 
-  const scale = useRef(new Animated.Value(1)).current;
-  const tx = useRef(new Animated.Value(0)).current;
-  const ty = useRef(new Animated.Value(0)).current;
+  const scale = useAnimatedValue(1);
+  const tx = useAnimatedValue(0);
+  const ty = useAnimatedValue(0);
   const s = useRef({ base: 1, cur: 1, startDist: 0, bx: 0, by: 0, cx: 0, cy: 0, lastTap: 0, moved: false });
 
   const apply = (next: number, x: number, y: number, animate = false) => {
@@ -56,6 +56,8 @@ export default function ImageViewer() {
 
   const responder = useMemo(
     () =>
+      // The ref is read only inside gesture callbacks, never while rendering.
+      // eslint-disable-next-line react-hooks/refs
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
@@ -90,6 +92,8 @@ export default function ImageViewer() {
             return;
           }
           if (!s.current.moved) {
+            // Double-tap timing, read inside the gesture callback.
+            // eslint-disable-next-line react-hooks/purity
             const now = Date.now();
             if (now - s.current.lastTap < 280) {
               s.current.lastTap = 0;

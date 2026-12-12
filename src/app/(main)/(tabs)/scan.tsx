@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Animated, Easing, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, View, useAnimatedValue } from 'react-native';
 import { useIsFocused, useRouter } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
@@ -31,7 +31,7 @@ export default function Scan() {
   const [notFound, setNotFound] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lastScan = useRef<{ code: string; at: number } | null>(null);
-  const line = useRef(new Animated.Value(0)).current;
+  const line = useAnimatedValue(0);
 
   useEffect(() => {
     const loop = Animated.loop(

@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '@/state/AppContext';
@@ -39,9 +39,11 @@ export default function Orders() {
   const [draftTo, setDraftTo] = useState<Date | null>(null);
   const [rangeError, setRangeError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const [seenTab, setSeenTab] = useState(params.tab);
+  if (params.tab !== seenTab) {
+    setSeenTab(params.tab);
     if (params.tab) setTab(params.tab);
-  }, [params.tab]);
+  }
 
   const counts = useMemo(() => {
     const r = { active: 0, delivered: 0, cancelled: 0 };
