@@ -41,8 +41,9 @@ export default function Kyc() {
       return;
     }
     // Simulated chunked upload with a progress bar (practise waiting for 100%).
-    for (let p = 0; p <= 100; p += 10) {
-      setProgress((x) => ({ ...x, [id]: p }));
+    for (let step = 0; step <= 10; step++) {
+      const pct = step * 10;
+      setProgress((x) => ({ ...x, [id]: pct }));
       await new Promise((r) => setTimeout(r, 180 + Math.random() * 120));
     }
     setProgress((x) => ({ ...x, [id]: undefined }));

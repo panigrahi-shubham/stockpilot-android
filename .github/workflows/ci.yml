@@ -7,7 +7,7 @@ name: Release APK Tests
   workflow_dispatch:
     inputs:
       apk_url:
-        description: HTTPS URL of an existing StockPilot APK (optional)
+        description: Test the APK at this HTTPS URL instead of building (optional)
         required: false
         type: string
       suite:
@@ -18,7 +18,7 @@ name: Release APK Tests
           - smoke
         default: regression
       apk_artifact_id:
-        description: Existing APK artifact ID (optional)
+        description: Test this existing APK artifact ID instead of building (optional)
         required: false
         type: string
       apk_sha256:
@@ -32,19 +32,126 @@ concurrency:
   group: mobilewright-${{ github.event.pull_request.number || github.ref }}-${{ inputs.suite || (github.event_name == 'pull_request' && 'smoke' || 'regression') }}
   cancel-in-progress: true
 jobs:
-  prepare:
-    name: Resolve release APK
+  quality:
+    name: Lint, typecheck
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tests/appium/package-lock.json
+      - name: Install app dependencies
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
+      - name: Lint app
+        run: npm run lint
+      - name: Typecheck app
+        run: npm run typecheck
+      - name: Typecheck Appium suite
+        working-directory: tests/appium
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+  prepare:
+    name: Build or reuse release APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     outputs:
       sha256: ${{ steps.apk.outputs.sha256 }}
+    env:
+      # Optional: test a supplied APK instead of building one from this commit.
+      APK_URL: ${{ inputs.apk_url || vars.MOBILEWRIGHT_APK_URL }}
+      APK_ARTIFACT_ID: ${{ inputs.apk_artifact_id || vars.MOBILEWRIGHT_APK_ARTIFACT_ID }}
+      APK_SHA256: ${{ inputs.apk_sha256 || vars.MOBILEWRIGHT_APK_SHA256 }}
+      # Bump when the build command below changes, so older APKs are not reused.
+      APK_RECIPE: v1
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Download existing APK
+      - name: Check out code
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fingerprint the app inputs
+        id: fingerprint
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
+        run: |
+          set -euo pipefail
+          # Every committed file that goes into the APK: app code (bundled into the APK),
+          # assets, config and the lockfile. Tests, docs and CI config are left out, so
+          # changing only those reuses the APK built for the same app inputs.
+          hash=$( { echo "$APK_RECIPE"; git ls-files -s -- . ':!tests' ':!docs' ':!.github' ':!*.md' ':!LICENSE'; } \
+            | sha256sum | cut -c1-16)
+          echo "name=stockpilot-apk-$hash" >> "$GITHUB_OUTPUT"
+          echo "App fingerprint: \`$hash\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Reuse an APK already built from the same app inputs
+        id: reuse
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == ''
         env:
-          APK_URL: ${{ inputs.apk_url || vars.MOBILEWRIGHT_APK_URL }}
-          GH_TOKEN: ${{ github.token }}
-          APK_ARTIFACT_ID: ${{ inputs.apk_artifact_id || vars.MOBILEWRIGHT_APK_ARTIFACT_ID || '13338790340' }}
-          APK_SHA256: ${{ inputs.apk_sha256 || vars.MOBILEWRIGHT_APK_SHA256 }}
+          APK_NAME: ${{ steps.fingerprint.outputs.name }}
+        run: |
+          set -euo pipefail
+          # Only trust APKs built by this repository's own branches, never by a fork's pull request.
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$APK_NAME&per_page=20" --jq \
+            '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)][0].id // empty')
+          if [ -z "$id" ]; then
+            echo 'No APK built from these app inputs yet: building one.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'hit=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/reused-apk.zip"
+          mkdir -p "$RUNNER_TEMP/reused-apk"
+          unzip -q "$RUNNER_TEMP/reused-apk.zip" -d "$RUNNER_TEMP/reused-apk"
+          mapfile -t apks < <(find "$RUNNER_TEMP/reused-apk" -type f -name '*.apk')
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo '::error::The reused APK artifact must contain exactly one APK.'
+            exit 1
+          fi
+          echo "APP_PATH=${apks[0]}" >> "$GITHUB_ENV"
+          echo 'hit=true' >> "$GITHUB_OUTPUT"
+          echo "APK source: reused artifact $id ($APK_NAME), no build needed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Set up Node.js
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == '' && steps.reuse.outputs.hit != 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install app dependencies
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == '' && steps.reuse.outputs.hit != 'true'
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
+      - name: Generate the native Android project
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == '' && steps.reuse.outputs.hit != 'true'
+        run: npx expo prebuild -p android --clean --no-install
+      - name: Build the release APK (x86_64 emulators + arm64 phones)
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == '' && steps.reuse.outputs.hit != 'true'
+        working-directory: android
+        run: |
+          set -euo pipefail
+          # JDK 17 comes preinstalled on GitHub's Ubuntu runners.
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64,arm64-v8a
+          version=$(node -p "require('../app.json').expo.version")
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/StockPilot-B2B-v${version}.apk"
+          echo "APP_PATH=$RUNNER_TEMP/StockPilot-B2B-v${version}.apk" >> "$GITHUB_ENV"
+          echo "APK source: built from commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the APK for runs with the same app inputs
+        if: env.APK_URL == '' && env.APK_ARTIFACT_ID == '' && steps.reuse.outputs.hit != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.fingerprint.outputs.name }}
+          path: ${{ env.APP_PATH }}
+          retention-days: 30
+          if-no-files-found: error
+      - name: Download the supplied APK
+        if: env.APK_URL != '' || env.APK_ARTIFACT_ID != ''
         run: |
           set -euo pipefail
           if [ -n "$APK_URL" ]; then
@@ -53,12 +160,7 @@ jobs:
             app_path="$RUNNER_TEMP/StockPilot-B2B.apk"
             echo 'APK source: configured HTTPS download' >> "$GITHUB_STEP_SUMMARY"
           else
-            artifact_id="$APK_ARTIFACT_ID"
-            if [ -z "$artifact_id" ]; then
-              echo '::error::No existing APK is available. Set the MOBILEWRIGHT_APK_URL repository variable or provide apk_url when running this workflow.'
-              exit 1
-            fi
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/stockpilot-apk.zip"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$APK_ARTIFACT_ID/zip" > "$RUNNER_TEMP/stockpilot-apk.zip"
             mkdir -p "$RUNNER_TEMP/stockpilot-apk"
             unzip -q "$RUNNER_TEMP/stockpilot-apk.zip" -d "$RUNNER_TEMP/stockpilot-apk"
             mapfile -t apks < <(find "$RUNNER_TEMP/stockpilot-apk" -type f -name '*.apk')
@@ -67,25 +169,28 @@ jobs:
               exit 1
             fi
             app_path="${apks[0]}"
-            echo "APK source: existing artifact $artifact_id" >> "$GITHUB_STEP_SUMMARY"
+            echo "APK source: existing artifact $APK_ARTIFACT_ID" >> "$GITHUB_STEP_SUMMARY"
           fi
-          unzip -t "$app_path" > /dev/null
-          actual_sha=$(sha256sum "$app_path" | cut -d ' ' -f 1)
+          echo "APP_PATH=$app_path" >> "$GITHUB_ENV"
+      - name: Verify the APK and record its SHA-256
+        id: apk
+        run: |
+          set -euo pipefail
+          unzip -t "$APP_PATH" > /dev/null
+          actual_sha=$(sha256sum "$APP_PATH" | cut -d ' ' -f 1)
           if [ -n "$APK_SHA256" ] && [ "$actual_sha" != "${APK_SHA256,,}" ]; then
-            echo '::error::The downloaded APK does not match the expected SHA-256.'
+            echo '::error::The APK does not match the expected SHA-256.'
             exit 1
           fi
-          echo "path=$app_path" >> "$GITHUB_OUTPUT"
+          echo "path=$APP_PATH" >> "$GITHUB_OUTPUT"
           echo "sha256=$actual_sha" >> "$GITHUB_OUTPUT"
-          sha256sum "$app_path" >> "$GITHUB_STEP_SUMMARY"
-
-        id: apk
-      - name: Share the same APK with every test shard
+          sha256sum "$APP_PATH" >> "$GITHUB_STEP_SUMMARY"
+      - name: Share the same APK with every test job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release-apk-under-test
           path: ${{ steps.apk.outputs.path }}
-          retention-days: 1
+          retention-days: 14
           if-no-files-found: error
   android:
     name: Release APK tests (${{ matrix.shard }})
@@ -153,6 +258,15 @@ jobs:
           working-directory: tests/mobilewright
           script: bash ../../.github/scripts/run-mobilewright.sh
           heap-size: 256M
+      - name: Print failure snapshots to the log
+        if: ${{ failure() }}
+        run: |
+          # The screen's view tree at each failure, readable without downloading the report.
+          find test-results -name error-context.md -print0 2>/dev/null | while IFS= read -r -d '' f; do
+            echo "::group::$f"
+            cat "$f"
+            echo '::endgroup::'
+          done
       - name: Upload Mobilewright report and device logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -164,4 +278,77 @@ jobs:
             tests/mobilewright/device-diagnostics/
           retention-days: 30
           if-no-files-found: warn
-    needs: prepare
+    needs:
+      - prepare
+      - quality
+  appium:
+    name: Appium tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    needs:
+      - prepare
+      - quality
+    defaults:
+      run:
+        working-directory: tests/appium
+    env:
+      CI: '1'
+      TEST_SUITE: ${{ github.event_name == 'pull_request' && 'smoke' || inputs.suite || 'regression' }}
+      RELEASE_APK_SHA256: ${{ needs.prepare.outputs.sha256 }}
+    steps:
+      - name: Check out tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tests/appium/package-lock.json
+      - name: Install Appium, the UiAutomator2 driver and WebdriverIO
+        run: npm ci --no-audit --no-fund
+      - name: Download the resolved release APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-apk-under-test
+          path: ${{ runner.temp }}/stockpilot-apk
+      - name: Locate APK
+        run: |-
+          set -euo pipefail
+          mapfile -t apks < <(find "$RUNNER_TEMP/stockpilot-apk" -type f -name '*.apk')
+          [ "${#apks[@]}" -eq 1 ]
+          echo "APP_PATH=${apks[0]}" >> "$GITHUB_ENV"
+          echo "Release APK SHA-256: $RELEASE_APK_SHA256" >> "$GITHUB_STEP_SUMMARY"
+      - name: Enable Android emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Appium test cases on Android
+        uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 3072M
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -skin 720x1280
+            -dpi-device 320 -feature -Vulkan
+          disable-animations: true
+          enable-hw-keyboard: true
+          working-directory: tests/appium
+          script: bash ../../.github/scripts/run-appium.sh
+          heap-size: 256M
+      - name: Upload Appium report and device logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: appium-android-report
+          path: |
+            tests/appium/test-results/
+            tests/appium/appium-logs/
+            tests/appium/device-diagnostics/
+          retention-days: 30
+          if-no-files-found: warn

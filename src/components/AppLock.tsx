@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, AppState, Pressable, Text, View } from 'react-native';
+import { Animated, AppState, Pressable, Text, View, useAnimatedValue } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,7 +22,7 @@ export function AppLock() {
   const [error, setError] = useState('');
   const [attempts, setAttempts] = useState(0);
   const leftAt = useRef<number | null>(null);
-  const shake = useRef(new Animated.Value(0)).current;
+  const shake = useAnimatedValue(0);
   const enabled = state.settings.appLock && !!state.user;
 
   useEffect(() => {

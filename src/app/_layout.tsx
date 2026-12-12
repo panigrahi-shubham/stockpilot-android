@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { Stack, useRouter, ThemeProvider, DarkTheme, DefaultTheme, type ErrorBoundaryProps } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -49,6 +49,8 @@ function Root() {
     if (Platform.OS === 'android') {
       Notifications.setNotificationChannelAsync('orders', {
         name: 'Order updates',
+        // AndroidImportance is a TypeScript enum the import plugin cannot see through.
+        // eslint-disable-next-line import/namespace
         importance: Notifications.AndroidImportance.HIGH,
         lightColor: '#0E5E4F',
       }).catch(() => {});
@@ -117,6 +119,7 @@ function Root() {
 
 /** Rendered when any screen throws (QA Lab → "Trigger JS crash"). Self-contained: no context hooks. */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  const [errorId] = useState(() => Date.now().toString(36).toUpperCase());
   return (
     <View testID="crash-screen" style={{ flex: 1, backgroundColor: '#FFF7F5', alignItems: 'center', justifyContent: 'center', padding: 28, gap: 14 }}>
       <Text style={{ fontSize: 46 }}>⚠️</Text>
@@ -126,7 +129,7 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
       <Text testID="crash-message" style={{ fontSize: 14, color: '#6B3B3B', textAlign: 'center' }}>
         {error.message}
       </Text>
-      <Text style={{ fontSize: 12, color: '#8E6B6B', textAlign: 'center' }}>Error ID: SP-CRASH-{Date.now().toString(36).toUpperCase()}</Text>
+      <Text style={{ fontSize: 12, color: '#8E6B6B', textAlign: 'center' }}>Error ID: SP-CRASH-{errorId}</Text>
       <Pressable
         testID="crash-restart-button"
         accessibilityRole="button"

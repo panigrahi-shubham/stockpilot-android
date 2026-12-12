@@ -23,23 +23,39 @@ stockpilot-android/
 ├── docs/LOCATORS.md    every test ID (850+), by screen
 ├── docs/EXERCISES.md   122 graded exercises + bug-hunt answer key
 ├── tests/mobilewright/ Mobilewright suite, screen objects and device preflight checks
+├── tests/appium/       Appium + WebdriverIO suite with the same screens and cases
 ├── .github/scripts/run-mobilewright.sh  installs the APK and runs a test shard
+├── .github/scripts/run-appium.sh        installs the APK and runs the Appium suite
 └── .github/workflows/ci.yml             Release APK Tests workflow
 ```
 
 ## Continuous integration
 
-The **Release APK Tests** workflow tests an existing, non-debuggable APK.
+The **Release APK Tests** workflow builds a non-debuggable release APK from the
+commit under test, then tests that exact file. Two jobs run first, side by side:
+**Lint, typecheck** (app lint and typecheck, plus the Appium suite's typecheck)
+and **Build release APK** (`expo prebuild` + Gradle `assembleRelease`, for x86_64
+emulators and arm64 phones). The emulator jobs start only when both pass, and the
+same APK is then tested by two suites in parallel: Mobilewright and Appium.
 Pull requests run four `@smoke` cases on one emulator. Pushes to `main` run the
 full regression suite across three independent Android 35 emulators, with one
 worker per device and no automatic test retries. Manual dispatch lets you choose
-`smoke` or `regression`. CI installs only test dependencies and never builds the app.
+`smoke` or `regression`.
 
-The prepare job resolves the APK once, records its SHA-256, and supplies that
-exact file to every shard. Supply `apk_url` or repository variable
-`MOBILEWRIGHT_APK_URL`; otherwise use `apk_artifact_id` or
-`MOBILEWRIGHT_APK_ARTIFACT_ID`. The workflow falls back to artifact ID `13338790340`. Historical Actions artifacts expire, so
-use a stable HTTPS download for long-term runs. Optional `apk_sha256` /
+The build job first fingerprints the app: a hash of every committed file that
+goes into the APK (`src/`, `assets/`, config and the lockfile), leaving out tests,
+docs and CI config. When an earlier run of this repository already built an APK
+with the same fingerprint, the job reuses it and skips the 15-minute build, so
+test-only changes, reruns and manual regression runs start testing within a minute.
+APKs are kept under their fingerprint for 30 days. Bump `APK_RECIPE` in the
+workflow when the build command changes. (Expo's own `@expo/fingerprint` hashes
+only native inputs; this APK also bundles the JavaScript, so `src/` must count.)
+
+The build job records the APK's SHA-256 and supplies that exact file to every
+test job. It is also kept for 14 days as the **release-apk-under-test** artifact,
+so you can download the APK a run tested. To test a different APK instead of
+building one, supply `apk_url` or repository variable `MOBILEWRIGHT_APK_URL`, or
+`apk_artifact_id` / `MOBILEWRIGHT_APK_ARTIFACT_ID`. Optional `apk_sha256` /
 `MOBILEWRIGHT_APK_SHA256` rejects an unexpected binary. The APK needs x86_64 support.
 
 Each emulator checks release-mode packaging, waits for Android to validate its network connection, and verifies app startup before running tests.
@@ -61,14 +77,11 @@ For local setup and smoke-test commands, see [Run the Mobilewright suite](#7-run
 
 ## 1. Get the APK
 
-Use an existing StockPilot APK as the app under test. Historical successful
-**Build Android APK** runs contain a **StockPilot-B2B-apk** artifact while its
-retention period lasts. Download and unzip it, or use your supplied APK, then run
-`adb install -r /path/to/StockPilot-B2B.apk`.
+Every **Release APK Tests** run builds the APK and keeps it for 14 days as the
+**release-apk-under-test** artifact. Download and unzip it from a recent run on
+`main`, then run `adb install -r /path/to/StockPilot-B2B-v2.5.0.apk`.
 
-The APK build workflow has been removed; branch pushes and pull requests run the
-testing workflow. The app-source build instructions below are available for
-preparing a new test binary separately when needed.
+To build the APK yourself, see the next section.
 
 ## 1b. Build it yourself
 
@@ -216,7 +229,7 @@ Marketplace routes such as `/product/[sku]`, `/cart` and `/qa-lab` redirect sign
 await screen.getByTestId('login-email-input').fill('buyer@stockpilot.in');
 
 // Appium + WebdriverIO
-$('id=login-email-input')     // Android (with appium:disableIdLocatorAutocompletion: true)
+$('id=login-email-input')     // Android (with the disableIdLocatorAutocompletion setting)
 $('~login-email-input')       // iOS
 ```
 Full list: **[docs/LOCATORS.md](docs/LOCATORS.md)**. Practice plan: **[docs/EXERCISES.md](docs/EXERCISES.md)**.
@@ -241,7 +254,21 @@ npx mobilewright install
 npm test -- --grep '@smoke' --reporter list
 ```
 
-Run `npm test` for the full suite and `npm run report` to open the local HTML report. For device selection and diagnostics, see the [Mobilewright README](tests/mobilewright/README.md). For Appium practice, use the locator examples above and the [exercises](docs/EXERCISES.md) with your own test project.
+Run `npm test` for the full suite and `npm run report` to open the local HTML report. For device selection and diagnostics, see the [Mobilewright README](tests/mobilewright/README.md). 
+## 7b. Run the Appium suite
+
+`tests/appium` runs the same login, catalog and cart cases with **Appium 4 + WebdriverIO**. Appium and the UiAutomator2 driver are installed by `npm ci`, and WebdriverIO starts Appium for you.
+
+```bash
+cd tests/appium
+npm ci
+npm run typecheck
+adb install -r /path/to/StockPilot-B2B.apk
+npm run test:smoke        # @smoke cases only
+npm test                  # all cases
+```
+
+See the [Appium README](tests/appium/README.md) for device selection and how the two suites compare.
 
 ## 8. Seed data you can rely on
 

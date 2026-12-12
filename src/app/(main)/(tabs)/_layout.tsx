@@ -1,5 +1,5 @@
 import React from 'react';
-import { View } from 'react-native';
+import { type ColorValue, View } from 'react-native';
 import { Tabs } from 'expo-router/js-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,9 +14,10 @@ export default function TabsLayout() {
   const { state } = useApp();
   const activeOrders = state.orders.filter((o) => ['confirmed', 'packed', 'shipped', 'out_for_delivery', 'pending_approval'].includes(o.status)).length;
 
-  const icon =
-    (name: keyof typeof Ionicons.glyphMap, outline: keyof typeof Ionicons.glyphMap) =>
-    ({ focused, color }: { focused: boolean; color: any }) => <Ionicons name={focused ? name : outline} size={23} color={color} />;
+  const icon = (name: keyof typeof Ionicons.glyphMap, outline: keyof typeof Ionicons.glyphMap) =>
+    function TabIcon({ focused, color }: { focused: boolean; color: ColorValue }) {
+      return <Ionicons name={focused ? name : outline} size={23} color={color as string} />;
+    };
 
   return (
     <Tabs

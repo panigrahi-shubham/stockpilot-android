@@ -462,9 +462,14 @@ function ReviewLine({ testID, icon, title, body, onEdit }: { testID: string; ico
 function UpiWaitModal({ visible, upi, amount, onCancel, onPaid }: { visible: boolean; upi: string; amount: number; onCancel: () => void; onPaid: () => void }) {
   const { c } = useTheme();
   const [left, setLeft] = useState(120);
+  // Restart the 2-minute countdown each time the modal opens.
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) setLeft(120);
+  }
   useEffect(() => {
     if (!visible) return;
-    setLeft(120);
     const id = setInterval(() => setLeft((l) => (l > 0 ? l - 1 : 0)), 1000);
     return () => clearInterval(id);
   }, [visible]);
@@ -508,6 +513,8 @@ function AddressForm({ onSave, onCancel }: { onSave: (a: Address) => void; onCan
   // Live India Post lookup (online). Falls back to the built-in table when offline.
   useEffect(() => {
     if (f.pincode.length !== 6) {
+      // Clear the lookup result when the PIN code is edited.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setPinLookup({ status: 'idle', offices: [] });
       return;
     }
